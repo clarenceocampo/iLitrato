@@ -9,22 +9,33 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
+    text: '#141416',
+    background: '#FFFFFF',
+    backgroundElement: '#F7F7F8',
+    backgroundSelected: '#E5E5E8',
+    textSecondary: '#55555C',
+    border: '#E4E4EA',
+    primary: '#18181B',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    text: '#F4F4F5',
+    background: '#18181B',
+    backgroundElement: '#27272A',
+    backgroundSelected: '#3F3F46',
+    textSecondary: '#D4D4D8',
+    border: '#3F3F46',
+    primary: '#FFFFFF',
   },
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
+
+export const BoothFonts = {
+  display: 'Fraunces_600SemiBold',
+  body: 'ProzaLibre_400Regular',
+  bodyMedium: 'ProzaLibre_600SemiBold',
+  mono: 'ChivoMono_400Regular',
+} as const;
 
 export const Fonts = Platform.select({
   ios: {
