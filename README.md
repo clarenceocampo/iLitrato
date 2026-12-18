@@ -2,6 +2,10 @@
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
+## Overview
+
+iLitrato is a cross-platform Expo and React Native photo booth application featuring an interactive guest flow from layout selection to keepsake preview. Guests can choose from four print layouts, run a simulated countdown capture using bundled sample photos, adjust or retake individual shots with themed frames, and preview delivery status.
+
 ## Get started
 
 1. Install dependencies
