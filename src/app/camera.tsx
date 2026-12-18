@@ -1,5 +1,6 @@
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -18,47 +19,80 @@ export default function CameraScreen() {
   const {
     selectedTemplate,
     shotPhotoIndexes,
+    capturedPhotoUris,
     activeShot,
     retakeShotIndex,
+    capturePhoto,
     captureMockShot,
     requestRetake,
   } = useGuestSession();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<'front' | 'back'>('front');
+  const [useSamplePreview, setUseSamplePreview] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [showCaptureMessage, setShowCaptureMessage] = useState(false);
+  const cameraRef = useRef<CameraView | null>(null);
+  const isLiveCamera = Boolean(permission?.granted) && !useSamplePreview;
+  const canCapture = isLiveCamera || useSamplePreview;
   const nextEmpty = shotPhotoIndexes.findIndex((photo) => photo === null);
   const activeSlot = retakeShotIndex ?? Math.max(nextEmpty, 0);
   const capturedCount = shotPhotoIndexes.filter((photo) => photo !== null).length;
   const allPhotosCaptured = capturedCount === selectedTemplate.photoCount;
   const previewPhoto = DEMO_PHOTOS[(activeSlot + capturedCount) % DEMO_PHOTOS.length];
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (shotPhotoIndexes.length !== selectedTemplate.photoCount) router.replace('/templates');
-  }, [router, selectedTemplate.photoCount, shotPhotoIndexes.length]);
+  }, [router, selectedTemplate.photoCount, shotPhotoIndexes.length]));
+
+  const performCapture = useCallback(async () => {
+    setCaptureError(null);
+    if (isLiveCamera && cameraRef.current) {
+      try {
+        const photo = await cameraRef.current.takePictureAsync({ quality: 0.85 });
+        if (photo?.uri) {
+          capturePhoto(photo.uri, activeSlot);
+          setShowCaptureMessage(true);
+          return;
+        }
+        setCaptureError('Could not save photo. Please try again.');
+      } catch {
+        setCaptureError('Camera capture failed. Please try again.');
+      }
+      return;
+    }
+
+    captureMockShot(activeSlot);
+    setShowCaptureMessage(true);
+  }, [activeSlot, captureMockShot, capturePhoto, isLiveCamera]);
 
   useEffect(() => {
     if (countdown === null) return undefined;
 
     if (countdown === 0) {
       const timer = setTimeout(() => {
-        captureMockShot(activeSlot);
         setCountdown(null);
-        setShowCaptureMessage(true);
+        void performCapture();
       }, 420);
       return () => clearTimeout(timer);
     }
 
     const timer = setTimeout(() => setCountdown((value) => (value === null ? null : value - 1)), 850);
     return () => clearTimeout(timer);
-  }, [activeSlot, captureMockShot, countdown]);
+  }, [countdown, performCapture]);
 
   const beginCountdown = () => {
     if (allPhotosCaptured && retakeShotIndex === null) {
       router.push('/review');
       return;
     }
+    if (!canCapture) return;
+    setCaptureError(null);
     setShowCaptureMessage(false);
     setCountdown(3);
   };
+
+  const toggleFacing = () => setFacing((current) => (current === 'front' ? 'back' : 'front'));
 
   const retakeLastPhoto = () => {
     requestRetake(activeShot);
@@ -79,16 +113,58 @@ export default function CameraScreen() {
 
           <View style={[styles.content, isWide && styles.wideContent, isPortraitTablet && styles.portraitTabletContent]}>
             <View style={[styles.cameraStage, isWide && styles.wideCameraStage, isPortraitTablet && [styles.portraitTabletCameraStage, { height: portraitCameraHeight }]]}>
-              <Image
-                source={previewPhoto}
-                resizeMode="cover"
-                accessibilityLabel="Sample photo shown in a simulated camera preview; no camera is connected"
-                style={styles.cameraImage}
-              />
-              <View style={styles.cameraShade} />
-              <View style={styles.demoPill}>
-                <View style={styles.demoDot} />
-                <Text style={styles.demoPillText}>SAMPLE CAMERA PREVIEW</Text>
+              {isLiveCamera ? (
+                <CameraView ref={cameraRef} facing={facing} style={styles.cameraImage} />
+              ) : useSamplePreview ? (
+                <Image
+                  source={previewPhoto}
+                  resizeMode="cover"
+                  accessibilityLabel="Sample photo shown in a simulated camera preview"
+                  style={styles.cameraImage}
+                />
+              ) : (
+                <View style={styles.permissionStage}>
+                  <Text style={styles.permissionTitle}>
+                    {!permission ? 'Checking camera access…' : 'Camera access needed'}
+                  </Text>
+                  <Text style={styles.permissionDescription}>
+                    {!permission
+                      ? 'Preparing the booth camera.'
+                      : 'Allow camera access to take live booth photos, or continue with the sample preview.'}
+                  </Text>
+                  {permission && !permission.granted ? (
+                    <View style={styles.permissionActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={requestPermission}
+                        style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}>
+                        <Text style={styles.permissionButtonText}>Allow camera</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setUseSamplePreview(true)}
+                        style={({ pressed }) => [styles.permissionSecondaryButton, pressed && styles.pressed]}>
+                        <Text style={styles.permissionSecondaryText}>Use sample preview</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+              )}
+              <View pointerEvents="none" style={styles.cameraShade} />
+              <View style={styles.topStageBar}>
+                <View style={styles.demoPill}>
+                  <View style={[styles.demoDot, isLiveCamera && styles.liveDot]} />
+                  <Text style={styles.demoPillText}>{isLiveCamera ? 'LIVE CAMERA' : 'SAMPLE CAMERA PREVIEW'}</Text>
+                </View>
+                {isLiveCamera ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Switch to ${facing === 'front' ? 'back' : 'front'} camera`}
+                    onPress={toggleFacing}
+                    style={({ pressed }) => [styles.flipButton, pressed && styles.pressed]}>
+                    <Text style={styles.flipButtonText}>↻ Flip</Text>
+                  </Pressable>
+                ) : null}
               </View>
               <View pointerEvents="none" style={styles.viewfinder}>
                 <View style={[styles.corner, styles.topLeft]} />
@@ -111,12 +187,20 @@ export default function CameraScreen() {
             </View>
 
             <View style={[styles.controls, isWide && styles.wideControls, isPortraitTablet && styles.portraitTabletControls]}>
-              <Text style={[styles.title, isPortraitTablet && styles.portraitTabletTitle]}>{retakeShotIndex !== null ? 'Let’s try that one again.' : 'Find your pose.'}</Text>
+              <Text style={[styles.title, isPortraitTablet && styles.portraitTabletTitle]}>{retakeShotIndex !== null ? 'Let’s try that once again.' : 'Find your pose.'}</Text>
               <Text style={[styles.description, isPortraitTablet && styles.portraitTabletDescription]}>
                 {countdown !== null
-                  ? 'A short countdown is running in this demo.'
-                  : 'Stand together in the frame. The preview uses sample photos until camera support is added.'}
+                  ? 'Hold your pose — capturing on smile.'
+                  : isLiveCamera
+                    ? 'Stand together in the frame and tap Take photo when ready.'
+                    : 'Stand together in the frame. Grant camera access or use sample preview.'}
               </Text>
+
+              {captureError ? (
+                <View style={styles.errorRow}>
+                  <Text style={styles.errorText}>{captureError}</Text>
+                </View>
+              ) : null}
 
               {showCaptureMessage && retakeShotIndex === null ? (
                 <View style={[styles.captureMessageRow, isPortraitTablet && styles.portraitTabletCaptureMessage]}>
@@ -132,7 +216,7 @@ export default function CameraScreen() {
               ) : null}
 
               <View style={[styles.captureStripProgress, isPortraitTablet && styles.portraitTabletCaptureStripProgress]}>
-                <FramePreview template={selectedTemplate} photoIndexes={shotPhotoIndexes} progress neutral />
+                <FramePreview template={selectedTemplate} photoIndexes={shotPhotoIndexes} photoUris={capturedPhotoUris} progress neutral />
                 <View style={styles.captureStripCopy}>
                   <Text style={styles.captureStripTitle}>Your selected layout</Text>
                   <Text style={styles.progressText}>{capturedCount} of {selectedTemplate.photoCount} photos saved</Text>
@@ -142,16 +226,18 @@ export default function CameraScreen() {
 
               <Pressable
                 accessibilityRole="button"
-                disabled={countdown !== null}
+                disabled={countdown !== null || (!canCapture && !(allPhotosCaptured && retakeShotIndex === null))}
                 onPress={beginCountdown}
-                style={({ pressed }) => [styles.primaryButton, isPortraitTablet && styles.portraitTabletPrimaryButton, pressed && styles.pressed, countdown !== null && styles.disabledButton]}>
+                style={({ pressed }) => [styles.primaryButton, isPortraitTablet && styles.portraitTabletPrimaryButton, pressed && styles.pressed, (countdown !== null || (!canCapture && !(allPhotosCaptured && retakeShotIndex === null))) && styles.disabledButton]}>
                 <Text style={styles.primaryButtonText}>
                   {allPhotosCaptured && retakeShotIndex === null ? 'Review strip' : retakeShotIndex !== null ? 'Retake photo' : 'Take photo'}
                 </Text>
                 <Text style={styles.buttonArrow}>{allPhotosCaptured && retakeShotIndex === null ? '→' : '◉'}</Text>
               </Pressable>
 
-              <Text style={[styles.demoFootnote, isPortraitTablet && styles.portraitTabletFootnote]}>Demo only · this screen does not access the device camera.</Text>
+              <Text style={[styles.demoFootnote, isPortraitTablet && styles.portraitTabletFootnote]}>
+                {isLiveCamera ? 'Photos stay in this session only until you finish.' : 'Sample preview mode · grant camera access for live capture.'}
+              </Text>
             </View>
           </View>
         </View>
@@ -170,10 +256,10 @@ const styles = StyleSheet.create({
   wideContent: { flexDirection: 'row', alignItems: 'stretch', gap: 34 },
   portraitTabletContent: { width: '100%', maxWidth: 900, alignSelf: 'center', gap: 16 },
   cameraStage: {
-    minHeight: 290,
     aspectRatio: 4 / 3,
     maxHeight: 600,
     width: '100%',
+    alignSelf: 'center',
     overflow: 'hidden',
     borderRadius: 28,
     backgroundColor: '#DEDCD4',
@@ -183,10 +269,17 @@ const styles = StyleSheet.create({
   portraitTabletCameraStage: { minHeight: 280, maxHeight: undefined, aspectRatio: undefined, alignSelf: 'center' },
   cameraImage: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   cameraShade: { ...StyleSheet.absoluteFill, backgroundColor: '#171717', opacity: 0.12 },
-  demoPill: {
+  topStageBar: {
     position: 'absolute',
     top: 16,
     left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  demoPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -196,7 +289,33 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   demoDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#8C4A00' },
+  liveDot: { backgroundColor: '#1E7E34' },
   demoPillText: { color: '#504A3F', fontFamily: BoothFonts.mono, fontSize: 9, letterSpacing: 0.5 },
+  flipButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    paddingHorizontal: 12,
+  },
+  flipButtonText: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 12 },
+  permissionStage: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 12,
+    backgroundColor: '#F3F1EA',
+  },
+  permissionTitle: { color: Colors.light.text, fontFamily: BoothFonts.display, fontSize: 22, textAlign: 'center' },
+  permissionDescription: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 340 },
+  permissionActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 4 },
+  permissionButton: { minHeight: 44, justifyContent: 'center', borderRadius: 22, backgroundColor: Colors.light.primary, paddingHorizontal: 18 },
+  permissionButtonText: { color: '#FFFFFF', fontFamily: BoothFonts.bodyMedium, fontSize: 13 },
+  permissionSecondaryButton: { minHeight: 44, justifyContent: 'center', borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: Colors.light.border, paddingHorizontal: 16 },
+  permissionSecondaryText: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 13 },
+  errorRow: { width: '100%', borderRadius: 12, backgroundColor: '#FDECEC', paddingHorizontal: 14, paddingVertical: 10 },
+  errorText: { color: '#8A1C1C', fontFamily: BoothFonts.bodyMedium, fontSize: 12 },
   viewfinder: { position: 'absolute', top: 50, right: 30, bottom: 50, left: 30 },
   corner: { position: 'absolute', width: 30, height: 30, borderColor: '#FFFFFF' },
   topLeft: { top: 0, left: 0, borderTopWidth: 2, borderLeftWidth: 2 },

@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
-import { useRouter } from 'expo-router';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FlowHeader } from '@/components/flow-header';
 import { FramePreview } from '@/components/frame-preview';
 import { BoothFonts, Colors } from '@/constants/theme';
-import { DEMO_PHOTOS, getDemoFramesForLayout } from '@/data/demo-templates';
+import { MAX_ZOOM, MIN_ZOOM } from '@/data/demo-templates';
 import { useGuestSession } from '@/state/guest-session';
 
 export default function ReviewScreen() {
@@ -14,34 +14,36 @@ export default function ReviewScreen() {
   const { width, height } = useWindowDimensions();
   const isWide = width >= 900 && width > height;
   const isPortraitTablet = width >= 700 && height >= width;
+  const isCompactMobile = !isWide && !isPortraitTablet;
   const [showLayoutWarning, setShowLayoutWarning] = useState(false);
   const {
     selectedLayoutId,
     selectedTemplate,
     shotPhotoIndexes,
+    capturedPhotoUris,
     activeShot,
     setActiveShot,
     requestRetake,
     selectFrame,
+    getAvailableFramesForLayout,
     startSession,
     adjustments,
     adjustShot,
-    nudgeShot,
     resetAdjustment,
   } = useGuestSession();
-  const compatibleFrames = getDemoFramesForLayout(selectedLayoutId);
+  const compatibleFrames = getAvailableFramesForLayout(selectedLayoutId);
   const currentAdjustment = adjustments[activeShot] ?? { zoom: 1, x: 0, y: 0 };
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (shotPhotoIndexes.length !== selectedTemplate.photoCount) {
       router.replace('/templates');
     } else if (shotPhotoIndexes.includes(null)) {
       router.replace('/camera');
     }
-  }, [router, selectedTemplate.photoCount, shotPhotoIndexes]);
+  }, [router, selectedTemplate.photoCount, shotPhotoIndexes]));
 
-  const zoomDown = () => adjustShot(activeShot, { zoom: Math.max(1, Math.round((currentAdjustment.zoom - 0.1) * 10) / 10) });
-  const zoomUp = () => adjustShot(activeShot, { zoom: Math.min(1.5, Math.round((currentAdjustment.zoom + 0.1) * 10) / 10) });
+  const zoomDown = () => adjustShot(activeShot, { zoom: Math.max(MIN_ZOOM, Math.round((currentAdjustment.zoom - 0.1) * 10) / 10) });
+  const zoomUp = () => adjustShot(activeShot, { zoom: Math.min(MAX_ZOOM, Math.round((currentAdjustment.zoom + 0.1) * 10) / 10) });
 
   const retake = () => {
     requestRetake(activeShot);
@@ -54,28 +56,27 @@ export default function ReviewScreen() {
     router.replace('/templates');
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={[styles.page, isWide && styles.widePage, isPortraitTablet && styles.portraitTabletPage]}>
-          <FlowHeader step="STEP 3 OF 4" title="Review & adjust" onBack={() => router.back()} />
+  const compositionPane = (
+    <View style={[styles.compositionPane, isWide && styles.wideCompositionPane, isPortraitTablet && styles.portraitTabletCompositionPane, isCompactMobile && styles.mobileCompositionPane]}>
+      <View style={styles.previewBadge}><Text style={styles.previewBadgeText}>LIVE PREVIEW</Text></View>
+      <View style={[styles.compositionStage, isCompactMobile && styles.mobileCompositionStage]}>
+        <FramePreview
+          template={selectedTemplate}
+          photoIndexes={shotPhotoIndexes}
+          photoUris={capturedPhotoUris}
+          compact={isCompactMobile}
+          activeSlot={activeShot}
+          adjustments={adjustments}
+          onSelectSlot={setActiveShot}
+          onAdjustSlot={adjustShot}
+        />
+      </View>
+      <Text style={styles.lockedNote}>Tap a slot to select · pinch to zoom · drag photo to reposition</Text>
+    </View>
+  );
 
-          <View style={[styles.content, isWide && styles.wideContent, isPortraitTablet && styles.portraitTabletContent]}>
-            <View style={[styles.compositionPane, isWide && styles.wideCompositionPane, isPortraitTablet && styles.portraitTabletCompositionPane]}>
-              <View style={styles.previewBadge}><Text style={styles.previewBadgeText}>SAMPLE PREVIEW</Text></View>
-              <View style={styles.compositionStage}>
-                <FramePreview
-                  template={selectedTemplate}
-                  photoIndexes={shotPhotoIndexes}
-                  activeSlot={activeShot}
-                  adjustments={adjustments}
-                  onSelectSlot={setActiveShot}
-                />
-              </View>
-              <Text style={styles.lockedNote}>Frame artwork stays in place · tap a photo slot to select it</Text>
-            </View>
-
-            <View style={[styles.editPane, isWide && styles.wideEditPane, isPortraitTablet && styles.portraitTabletEditPane]}>
+  const editControls = (
+    <View style={[styles.editPane, isWide && styles.wideEditPane, isPortraitTablet && styles.portraitTabletEditPane]}>
               <View style={styles.frameSection}>
                 <View style={styles.frameSectionHeading}>
                   <Text style={[styles.sectionTitle, isPortraitTablet && styles.portraitTabletSectionTitle]}>Choose your frame</Text>
@@ -92,7 +93,7 @@ export default function ReviewScreen() {
                         accessibilityState={{ selected }}
                         onPress={() => selectFrame(frame.id)}
                         style={({ pressed }) => [styles.frameChoice, selected && styles.selectedFrameChoice, pressed && styles.pressed]}>
-                        <FramePreview template={frame} photoIndexes={shotPhotoIndexes} small />
+                        <FramePreview template={frame} photoIndexes={shotPhotoIndexes} photoUris={capturedPhotoUris} small />
                         <Text numberOfLines={1} style={styles.frameChoiceName}>{frame.name}</Text>
                         <Text numberOfLines={1} style={styles.frameChoiceDetail}>{frame.detail}</Text>
                       </Pressable>
@@ -104,94 +105,46 @@ export default function ReviewScreen() {
                 </Pressable>
               </View>
 
-              <Text style={[styles.sectionTitle, isPortraitTablet && styles.portraitTabletSectionTitle]}>Captured shots</Text>
-              <Text style={[styles.sectionDescription, isPortraitTablet && styles.portraitTabletSectionDescription]}>Choose a photo to adjust or retake.</Text>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.shotList, isPortraitTablet && styles.portraitTabletShotList]}>
-                {shotPhotoIndexes.map((photoIndex, index) => (
-                  <Pressable
-                    key={index}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit photo ${index + 1}`}
-                    accessibilityState={{ selected: activeShot === index }}
-                    onPress={() => setActiveShot(index)}
-                    style={({ pressed }) => [styles.shotCard, activeShot === index && styles.activeShotCard, pressed && styles.pressed]}>
-                    <View style={styles.shotThumbnail}>
-                      {photoIndex === null ? (
-                        <View style={styles.emptyThumbnail}><Text style={styles.emptyThumbnailText}>—</Text></View>
-                      ) : (
-                        <View style={styles.thumbnailCrop}>
-                          <Image
-                            source={DEMO_PHOTOS[photoIndex % DEMO_PHOTOS.length]}
-                            resizeMode="cover"
-                            style={[
-                              styles.thumbnailImage,
-                              {
-                                transform: [
-                                  { scale: adjustments[index]?.zoom ?? 1 },
-                                  { translateX: adjustments[index]?.x ?? 0 },
-                                  { translateY: adjustments[index]?.y ?? 0 },
-                                ],
-                              },
-                            ]}
-                          />
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.shotCopy}>
-                      <Text style={styles.shotName}>Photo {index + 1}</Text>
-                      <Text style={styles.shotSubtext}>{photoIndex === null ? 'Sample slot' : 'Sample photo'}</Text>
-                    </View>
-                    {activeShot === index ? <View style={styles.selectedCheck}><Text style={styles.checkText}>✓</Text></View> : null}
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={retake}
-                style={({ pressed }) => [styles.secondaryButton, isPortraitTablet && styles.portraitTabletSecondaryButton, pressed && styles.pressed]}>
-                <Text style={styles.secondaryButtonText}>↻  Retake photo {activeShot + 1}</Text>
-              </Pressable>
-
               <View style={styles.adjustCard}>
                 <View style={styles.adjustHeader}>
                   <View>
-                    <Text style={styles.adjustTitle}>Adjust placement</Text>
+                    <Text style={styles.adjustTitle}>Photo {activeShot + 1}</Text>
                     <Text style={styles.zoomValue}>{Math.round(currentAdjustment.zoom * 100)}% zoom</Text>
                   </View>
-                  <Pressable accessibilityRole="button" onPress={() => resetAdjustment(activeShot)} style={styles.resetButton}>
-                    <Text style={styles.resetText}>Reset</Text>
-                  </Pressable>
+                  <View style={styles.adjustActions}>
+                    <Pressable accessibilityRole="button" onPress={retake} style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]}>
+                      <Text style={styles.resetText}>↻ Retake</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => resetAdjustment(activeShot)} style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]}>
+                      <Text style={styles.resetText}>Reset</Text>
+                    </Pressable>
+                  </View>
                 </View>
 
                 <View style={styles.zoomControls}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Zoom out" onPress={zoomDown} style={styles.roundControl}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Zoom out"
+                    disabled={currentAdjustment.zoom <= MIN_ZOOM}
+                    onPress={zoomDown}
+                    style={({ pressed }) => [styles.roundControl, currentAdjustment.zoom <= MIN_ZOOM && styles.controlDisabled, pressed && styles.pressed]}>
                     <Text style={styles.controlGlyph}>−</Text>
                   </Pressable>
-                  <View style={styles.zoomTrack}><View style={[styles.zoomFill, { width: `${((currentAdjustment.zoom - 1) / 0.5) * 100}%` }]} /></View>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Zoom in" onPress={zoomUp} style={styles.roundControl}>
+                  <View style={styles.zoomTrack}><View style={[styles.zoomFill, { width: `${((currentAdjustment.zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 100}%` }]} /></View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Zoom in"
+                    disabled={currentAdjustment.zoom >= MAX_ZOOM}
+                    onPress={zoomUp}
+                    style={({ pressed }) => [styles.roundControl, currentAdjustment.zoom >= MAX_ZOOM && styles.controlDisabled, pressed && styles.pressed]}>
                     <Text style={styles.controlGlyph}>+</Text>
                   </Pressable>
                 </View>
-                <Text style={styles.nudgeLabel}>Nudge photo position</Text>
-                <View style={styles.nudgePad}>
-                  <View style={styles.nudgeRow}>
-                    <View style={styles.nudgeSpacer} />
-                    <NudgeButton label="Move photo up" glyph="↑" onPress={() => nudgeShot(activeShot, 0, -6)} />
-                    <View style={styles.nudgeSpacer} />
-                  </View>
-                  <View style={styles.nudgeRow}>
-                    <NudgeButton label="Move photo left" glyph="←" onPress={() => nudgeShot(activeShot, -6, 0)} />
-                    <View style={styles.nudgeCenter} />
-                    <NudgeButton label="Move photo right" glyph="→" onPress={() => nudgeShot(activeShot, 6, 0)} />
-                  </View>
-                  <View style={styles.nudgeRow}>
-                    <View style={styles.nudgeSpacer} />
-                    <NudgeButton label="Move photo down" glyph="↓" onPress={() => nudgeShot(activeShot, 0, 6)} />
-                    <View style={styles.nudgeSpacer} />
-                  </View>
-                </View>
+                <Text style={styles.nudgeLabel}>
+                  {currentAdjustment.zoom > MIN_ZOOM
+                    ? 'Drag the photo in the preview to reposition it.'
+                    : 'Zoom in above 100% (pinch or tap +) to reposition.'}
+                </Text>
               </View>
 
               <Pressable
@@ -201,11 +154,33 @@ export default function ReviewScreen() {
                 <Text style={styles.primaryButtonText}>Preview your keepsake</Text>
                 <Text style={styles.buttonArrow}>→</Text>
               </Pressable>
-              <Text style={[styles.demoFootnote, isPortraitTablet && styles.portraitTabletDemoFootnote]}>Adjustments are temporary demo values.</Text>
+              <Text style={[styles.demoFootnote, isPortraitTablet && styles.portraitTabletDemoFootnote]}>Zoom & crop apply to your keepsake preview.</Text>
+            </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      {isWide ? (
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={[styles.page, styles.widePage]}>
+            <FlowHeader step="STEP 3 OF 4" title="Review & adjust" onBack={() => router.back()} />
+            <View style={[styles.content, styles.wideContent]}>
+              {compositionPane}
+              {editControls}
             </View>
           </View>
+        </ScrollView>
+      ) : (
+        <View style={[styles.page, isPortraitTablet && styles.portraitTabletPage, isCompactMobile && styles.mobilePage]}>
+          <FlowHeader step="STEP 3 OF 4" title="Review & adjust" onBack={() => router.back()} />
+          <View style={[styles.content, styles.pinnedContent, isPortraitTablet && styles.portraitTabletContent]}>
+            {compositionPane}
+            <ScrollView style={styles.controlsScroll} contentContainerStyle={styles.controlsScrollContent} showsVerticalScrollIndicator={false}>
+              {editControls}
+            </ScrollView>
+          </View>
         </View>
-      </ScrollView>
+      )}
 
       <Modal transparent visible={showLayoutWarning} animationType="fade" onRequestClose={() => setShowLayoutWarning(false)}>
         <View style={styles.modalBackdrop}>
@@ -225,29 +200,27 @@ export default function ReviewScreen() {
   );
 }
 
-function NudgeButton({ label, glyph, onPress }: { label: string; glyph: string; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.roundControl, pressed && styles.pressed]}>
-      <Text style={styles.controlGlyph}>{glyph}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: Colors.light.background },
   scrollContent: { flexGrow: 1 },
   page: { flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', padding: 24, gap: 18 },
   widePage: { paddingHorizontal: 40, paddingVertical: 22 },
   portraitTabletPage: { paddingHorizontal: 36 },
+  mobilePage: { paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
   content: { flex: 1, gap: 20 },
+  pinnedContent: { minHeight: 0, gap: 12 },
   wideContent: { flexDirection: 'row', alignItems: 'stretch', gap: 32 },
   portraitTabletContent: { width: '100%', maxWidth: 900, alignSelf: 'center', gap: 18 },
+  controlsScroll: { flex: 1, minHeight: 0 },
+  controlsScrollContent: { paddingBottom: 16 },
   compositionPane: { minHeight: 350, borderRadius: 24, backgroundColor: Colors.light.backgroundElement, padding: 18, alignItems: 'center' },
   wideCompositionPane: { flex: 1.1, minHeight: 610 },
-  portraitTabletCompositionPane: { width: '100%', maxWidth: 820, alignSelf: 'center' },
+  portraitTabletCompositionPane: { width: '100%', maxWidth: 820, alignSelf: 'center', minHeight: 0 },
+  mobileCompositionPane: { minHeight: 0, borderRadius: 18, padding: 12, gap: 4 },
   previewBadge: { alignSelf: 'flex-start', borderRadius: 14, backgroundColor: '#FFFFFF', paddingHorizontal: 10, paddingVertical: 7 },
   previewBadgeText: { color: '#75674F', fontFamily: BoothFonts.mono, fontSize: 9, letterSpacing: 0.5 },
   compositionStage: { flex: 1, width: '100%', minHeight: 255, alignItems: 'center', justifyContent: 'center', paddingVertical: 14 },
+  mobileCompositionStage: { flex: 0, minHeight: 0, paddingVertical: 4 },
   lockedNote: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 10, textAlign: 'center', lineHeight: 16 },
   editPane: { gap: 11 },
   wideEditPane: { flex: 0.9, justifyContent: 'center' },
@@ -265,26 +238,10 @@ const styles = StyleSheet.create({
   changeLayoutButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderRadius: 22, paddingHorizontal: 12 },
   changeLayoutButtonText: { color: Colors.light.textSecondary, fontFamily: BoothFonts.bodyMedium, fontSize: 12, textDecorationLine: 'underline' },
   portraitTabletSectionDescription: { textAlign: 'center' },
-  shotList: { flexDirection: 'row', gap: 9, marginVertical: 2 },
-  portraitTabletShotList: { flexGrow: 1, justifyContent: 'center' },
-  shotCard: { width: 132, minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: '#FFFFFF', padding: 7 },
-  activeShotCard: { borderWidth: 2, borderColor: Colors.light.primary },
   pressed: { opacity: 0.72 },
-  shotThumbnail: { width: 48, height: 56, overflow: 'hidden', borderRadius: 7, backgroundColor: '#F1F1F3' },
-  thumbnailCrop: { ...StyleSheet.absoluteFill },
-  thumbnailImage: { width: '100%', height: '100%' },
-  emptyThumbnail: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyThumbnailText: { color: '#777780', fontFamily: BoothFonts.body, fontSize: 20 },
-  shotCopy: { flex: 1 },
-  shotName: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 11 },
-  shotSubtext: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 9, marginTop: 3 },
-  selectedCheck: { width: 16, height: 16, borderRadius: 8, backgroundColor: Colors.light.primary, alignItems: 'center', justifyContent: 'center' },
-  checkText: { color: '#FFFFFF', fontFamily: BoothFonts.bodyMedium, fontSize: 10 },
-  secondaryButton: { minHeight: 46, alignSelf: 'flex-start', justifyContent: 'center', borderRadius: 23, backgroundColor: '#F1F1F3', paddingHorizontal: 16 },
-  portraitTabletSecondaryButton: { alignSelf: 'center' },
-  secondaryButtonText: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 12 },
   adjustCard: { borderRadius: 18, backgroundColor: Colors.light.backgroundElement, padding: 15, gap: 13 },
-  adjustHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  adjustHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  adjustActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   adjustTitle: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 14 },
   zoomValue: { color: Colors.light.textSecondary, fontFamily: BoothFonts.mono, fontSize: 10, marginTop: 4 },
   resetButton: { minHeight: 36, justifyContent: 'center', borderRadius: 18, backgroundColor: '#FFFFFF', paddingHorizontal: 13 },
@@ -293,11 +250,8 @@ const styles = StyleSheet.create({
   zoomTrack: { flex: 1, height: 5, overflow: 'hidden', borderRadius: 3, backgroundColor: '#D9D9DE' },
   zoomFill: { height: '100%', borderRadius: 3, backgroundColor: Colors.light.primary },
   nudgeLabel: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 11 },
-  nudgePad: { alignSelf: 'center', gap: 5 },
-  nudgeRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  nudgeSpacer: { width: 40, height: 40 },
-  nudgeCenter: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#E4E4EA' },
   roundControl: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  controlDisabled: { opacity: 0.35 },
   controlGlyph: { color: Colors.light.text, fontFamily: BoothFonts.bodyMedium, fontSize: 18, lineHeight: 22 },
   primaryButton: { minHeight: 58, width: '100%', borderRadius: 30, backgroundColor: Colors.light.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20, marginTop: 2 },
   portraitTabletPrimaryButton: { maxWidth: 520, alignSelf: 'center' },

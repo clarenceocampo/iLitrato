@@ -1,77 +1,103 @@
 # Development Status
 
-**Last reviewed:** 2026-12-18
+**Last reviewed:** 2026-12-19
 
 ## Objective and phase
 
-Build iLitrato, a self-service couple photo booth app for iPhone, iPad, and Android phones/tablets. The current phase is the guest-facing UI/UX demo flow. The operator app is planned after the user app.
+Build iLitrato, a self-service couple photo booth app for iPhone, iPad, and Android phones/tablets. The current phase is the guest-facing flow with live camera capture (`expo-camera`), direct strip editing, hidden Operator Mode, and live Supabase 7-day QR digital delivery. Printer hardware integration, local persistence, and scheduled 7-day cloud cleanup remain pending.
 
 ## Current flow
 
 - Home leads into Step 1: choose a photo layout.
-- Step 2 simulates capture with a countdown, a larger preview matching the chosen layout, and retake controls.
-- Step 3 lets guests choose a frame compatible with the selected layout, adjust photos, and retake.
-- Step 4 previews the keepsake and simulates print/upload status and QR delivery.
-- Finish returns to Home, then clears the session when Home regains focus; the user confirmed it no longer returns to Step 2.
+- Step 2 supports live camera capture (`CameraView`, front/back flip, permission handling, countdown, and retake controls with "Let’s try that once again.") as well as a sample-preview fallback.
+- Step 3 lets guests choose a frame compatible with the selected layout (including frames published from Operator Mode), tap slots directly on the pinned live strip preview, pinch-to-zoom (`100%–200%`) and drag-to-reposition photos in place, and retake individual shots.
+- Step 4 captures an offscreen `highRes` keepsake PNG (`react-native-view-shot`, `html2canvas-pro` on web), uploads it to Supabase (`create-delivery` Edge Function → private `keepsakes` bucket + `public.deliveries` table), and renders a scannable QR code (`react-native-qrcode-svg`) that redirects (`302`) to a 120-second signed download URL (`download-delivery`). Booth printer status remains simulated.
+- Finish returns to Home (`dismissTo('/')` with `replace('/')` fallback) and clears the session when Home regains focus; `useFocusEffect` route guards prevent background screens in the stack from redirecting back to Step 2.
+- Hidden Operator Mode: 2.5-second long-press on the `iLitrato` Home logo opens a 4-digit PIN gate (`OperatorModal` with 5-attempt / 30s lockout) leading to `/operator` (`OperatorScreen`) for browsing/filtering frames, importing custom artwork, toggling Guest Mode visibility, and editing booth settings.
 
-Layout choices include a three-photo vertical strip, single keepsake, two-photo postcard, and four-photo grid. The compact grid previews render as a consistent 2×2 arrangement. Photos and frames are local demo content; the app does not access a camera or real delivery services.
+Layout choices include a three-photo vertical strip, single keepsake, two-photo postcard, and four-photo grid. The compact grid previews render as a consistent 2×2 arrangement.
 
 ## Completed
 
-- Responsive screens for Home, layout selection, capture, editing/review, delivery, and completion.
-- Shared in-memory session state for chosen layout/frame, sample captures, retakes, adjustments, and simulated delivery status.
+- Responsive screens for Home, layout selection, capture, editing/review, delivery, and full-screen Operator Mode.
+- Shared in-memory session state (`GuestSessionProvider`) for chosen layout/frame, captured photo URIs, sample fallback captures, retakes, adjustments, composed PNG URI, QR delivery state, custom frames, and Operator PIN lockout.
+- Live camera integration with `expo-camera` (`CameraView`, `useCameraPermissions`, `takePictureAsync`, `app.json` plugin config), front/back camera toggle, permission/error UI states, sample-preview fallback, and narrow-phone camera stage centering fix.
 - Warning before changing layouts after photos have been captured.
-- Four bundled sample photos cycle through mock captures.
-- iLitrato branding, launcher/splash assets, and Google Fonts (Fraunces, Proza Libre, Chivo Mono).
-- Tablet rotation and adaptive phone/tablet layouts.
-- The Stitch design-reference folder has been removed; the current app UI is the implementation source of truth. The Markdown product specs remain temporary planning references and are intended for removal when no longer needed.
+- Real-time strip preview & direct editing in Step 3: pinned live preview on phones/portrait tablets, percentage-based crop/pan (`getCropStyle`, `100%–200%` zoom), direct drag-to-pan and pinch-to-zoom on `FramePreview` slots, and removal of the redundant thumbnail row and nudge D-pad.
+- Hidden Operator Mode (Approach 1): 2.5-second long-press on the `iLitrato` logo on Home opens an auto-closing 4-digit PIN gate (`OperatorModal`) that unlocks `/operator` (`src/app/operator.tsx`) with visual frame previews, layout/status filtering, custom frame artwork import (`expo-image-picker`), Guest Mode publishing toggles, booth settings, and "Lock to Guest Mode".
+- Real keepsake composition & live 7-day QR delivery pipeline: `highRes` offscreen `FramePreview` capture (`react-native-view-shot` + `html2canvas-pro` for web), `react-native-qrcode-svg` scannable QR rendering, `src/lib/supabase.ts` (`normalizeSupabaseOrigin`), `src/lib/delivery.ts` upload client, `supabase/schema.sql`, and Supabase Edge Functions (`create-delivery`, `download-delivery`).
+- Security hardening & refactoring: `MAX_PIN_ATTEMPTS = 5` / 30s PIN cooldown, 20s upload `AbortController` timeout, `https://` delivery URL validation (`isValidDeliveryUrl`), Edge Function magic-byte image validation (PNG/JPEG/WEBP), `X-Content-Type-Options: nosniff` & `Referrer-Policy: no-referrer` headers, safe server error logging, and shared `DEMO_FRAME_THEME_OPTIONS`.
+- Codebase cleanup, ESLint (`eslint.config.js`), Jest + React Native Testing Library (`jest-expo`), `README.md` `## Overview`, and `AGENTS.md` `## Development Standards`.
 
 ## In progress and pending
 
-- Review visual balance and navigation on target iPhone, iPad, and Android phone/tablet sizes.
-- Confirm a fresh session starts with the intended default layout and no previous captures after returning Home.
-- Select candidate iPad/Android tablet models and a printer before hardware integration.
-- Implement real camera access and high-resolution composition after the UI is accepted and device constraints are known.
-- Implement local persistence/temporary-file cleanup, printing, upload/retry, server-confirmed QR delivery, and seven-day expiration/deletion.
-- Resolve product and technical decisions in the planning specs, including hardware, printer SDK, storage, and backend.
+- Redeploy the latest hardened `create-delivery` and `download-delivery` Edge Functions to Supabase when ready.
+- Implement scheduled 7-day cloud cleanup (`pg_cron` or daily Edge Function) to delete expired files from the `keepsakes` bucket and set `deleted_at` in `public.deliveries`.
+- Implement local on-device persistence (`AsyncStorage` / `expo-sqlite` + `expo-file-system`) so imported custom frames, Operator PIN, event label, and an offline QR upload retry queue survive app restarts, plus temporary capture-file cleanup between sessions.
+- Pair Operator Mode with iPad Guided Access / Android Screen Pinning for OS-level kiosk lock, and evaluate optional NFC card tap-to-unlock once target tablet hardware is confirmed.
+- Select candidate iPad/Android tablet models and a photo printer, then implement the native printer adapter and real print job handling.
+- Test live camera capture, direct strip editing, QR export, and full guest flow on iOS (pending client device access) and target tablets.
+- Confirm with client whether custom photo filters are needed in Step 3.
+
+## Necessary data and configuration
+
+- **Local / Build Environment Variables (`.env.local`, ignored by Git; also required in EAS Build secrets for production):**
+  - `EXPO_PUBLIC_SUPABASE_URL` — Supabase project root origin (`https://<project-ref>.supabase.co`, normalized by `normalizeSupabaseOrigin`).
+  - `EXPO_PUBLIC_SUPABASE_ANON_KEY` — Supabase public `anon` / publishable key (never use `service_role` in the mobile app).
+- **Supabase Cloud Resources (already provisioned in dev project):**
+  - **Storage bucket:** `keepsakes` with **Public bucket OFF** and **Object versioning OFF**.
+  - **PostgreSQL table:** `public.deliveries` (`id`, `token_hash`, `storage_path`, `layout`, `created_at`, `expires_at`, `deleted_at`), RLS enabled, `GRANT ALL TO service_role`, and `deliveries_expires_at_idx` index (`supabase/schema.sql`).
+  - **Edge Functions:** `create-delivery` and `download-delivery` deployed with **Verify JWT OFF** and entrypoint `index.ts` (using Supabase's server-side `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`).
+- **Pending Client & Hardware Data (needed before production):**
+  - Candidate tablet hardware models (iPadOS / Android) and target photo printer make/model, SDK, and connection method.
+  - Production frame artwork assets, event branding copy, and filter requirements (if any).
+  - Approved local temporary-file retention/cleanup policy and production Supabase project/domain for client handoff.
 
 ## Known issues and blockers
 
-- No production templates, user-provided photos, real camera, printer integration, backend, or scannable QR are connected.
-- Device models, printer compatibility, backend/storage provider, and temporary-file cleanup policy remain undecided.
+- Booth printer integration is still simulated; printer model and SDK remain undecided.
+- Operator settings (`operatorPin`, `eventLabel`) and `customFrames` are currently in-memory only and reset on app reload/restart.
+- 7-day automatic cloud deletion (`pg_cron` / scheduled cleanup) is not yet deployed.
+- iOS device testing is pending client device access.
 
 ## Technical decisions
 
 - Shared React Native + TypeScript app using Expo SDK 58 and Expo Router.
-- Guest flow state is held in React context in memory; no session persistence is implemented.
-- Layout shapes/counts are defined separately from compatible frame designs. The three-photo strip remains three photos; the four-photo grid is a separate choice.
-- Layout/frame artwork uses configurable photo slots and local sample images.
-- Printing and QR delivery are MVP requirements; digital links and cloud images are planned to expire after seven days.
+- Guest flow state is held in React context in memory; local persistence (`AsyncStorage` / `expo-file-system`) is planned next for operator settings, custom frames, and offline upload queuing.
+- Camera capture uses `expo-camera` (`CameraView` + `useCameraPermissions` + `takePictureAsync`) and stores captured photo URIs alongside sample fallback indices.
+- **Database & QR delivery:** Uses Supabase PostgreSQL + private `keepsakes` Storage + Edge Functions (`create-delivery`, `download-delivery`) with SHA-256 hashed 256-bit tokens, magic-byte validation, 120s signed URLs, and `302` direct download redirects.
+- Route guards in `camera.tsx`, `review.tsx`, `delivery.tsx`, and `operator.tsx` use `useFocusEffect` so unfocused screens in the navigation stack do not redirect when Home clears the session.
+- **Operator / Admin Mode (Approach 1):** Operator controls live inside the mobile app behind a hidden 2.5-second long-press on the `iLitrato` Home logo + 4-digit Operator PIN (`OperatorModal` → `/operator`), rather than visible Admin/Guest tabs or a web-only lock.
+- **Direct strip editing:** Cropping uses percentage-based positioning (`getCropStyle`) with `100%–200%` zoom and bounded `[-1, 1]` pan offsets so previews match identically across all screen sizes without exposing slot edges.
 - Fraunces is used for display text, Proza Libre for interface text, and Chivo Mono for small labels.
 
 ## Latest validation
 
-- `npx.cmd tsc --noEmit` passed after the latest navigation update.
-- `npx.cmd expo export --platform web` passed after the latest navigation update.
-- User confirmed the finish action returns to Home instead of Step 2.
-- `npx.cmd expo lint` cannot complete: no ESLint configuration exists and automatic setup failed with a network `EACCES` error.
-- No automated tests or native device checks have been run.
+- `npm.cmd test`: 3 passed suites, 17 passed tests (after security hardening & refactoring).
+- `npx.cmd tsc --noEmit`: passed with exit code `0` (after security hardening & refactoring).
+- `npx.cmd expo lint`: passed with exit code `0` (after security hardening & refactoring).
+- User verified live camera on web and Android phone, and verified live Supabase QR upload and phone download.
 
 ## Next recommended task
 
-Review the full guest flow on target iPhone, iPad, and Android phone/tablet sizes, then confirm a new session starts with fresh capture state. After UI acceptance, move to the camera/composition/printing proof-of-concept once candidate devices and a printer are selected.
+Implement local persistence (`AsyncStorage` / `expo-file-system`) for imported custom frames, Operator PIN, and booth settings so they survive app restarts, and deploy the scheduled 7-day Supabase cleanup job for expired `keepsakes` files.
 
 ## Relevant files
 
-- `src/app/index.tsx` - Home screen, starts a session, and clears the prior session when Home regains focus.
+- `src/app/index.tsx` - Home screen, starts a session, clears the prior session on focus, and hosts the hidden long-press Operator trigger.
 - `src/app/templates.tsx` - Step 1 layout selection and layout-change confirmation.
-- `src/app/camera.tsx` - Step 2 sample capture, countdown, layout preview, and retake.
-- `src/app/review.tsx` - Step 3 compatible frame selection, edits, and retakes.
-- `src/app/delivery.tsx` - Step 4 preview/status and finish navigation.
-- `src/app/complete.tsx` - Completion screen route; currently not part of the finish button path.
-- `src/state/guest-session.tsx` - Shared in-memory demo state and reset behavior.
-- `src/data/demo-templates.ts` - Layouts, frame compatibility, and demo photo assets.
-- `src/components/frame-preview.tsx` - Shared layout/frame rendering used across screens.
-- `src/app/_layout.tsx`, `app.json` - Font loading, navigation stack, app identity, and launch configuration.
+- `src/app/camera.tsx` - Step 2 live camera capture (`CameraView`), sample fallback, countdown, layout preview, and retake.
+- `src/app/review.tsx` - Step 3 compatible frame selection, pinned live preview, and direct pinch/drag editing.
+- `src/app/delivery.tsx` - Step 4 `highRes` keepsake export, Supabase upload, scannable QR code, and finish navigation.
+- `src/app/operator.tsx` - Full-screen Operator Mode dashboard for frame filtering, visual previews, custom frame import/publishing, and booth settings.
+- `src/components/operator-modal.tsx` - Hidden 4-digit Operator PIN gate with brute-force lockout triggered from Home.
+- `src/components/frame-preview.tsx` - Shared layout/frame rendering with direct drag/pinch editing and `highRes` export mode.
+- `src/state/guest-session.tsx` - Shared in-memory session state, operator PIN lockout, custom frames, and reset behavior.
+- `src/data/demo-templates.ts` - Layouts, frame compatibility, `DEMO_FRAME_THEME_OPTIONS`, `getCropStyle`, and `getShotImageSource`.
+- `src/lib/supabase.ts`, `src/lib/delivery.ts` - Supabase origin normalization, client config, and upload/URL-validation service.
+- `supabase/schema.sql`, `supabase/functions/create-delivery/`, `supabase/functions/download-delivery/` - Database schema and 7-day QR delivery Edge Functions.
+- `src/app/_layout.tsx`, `app.json` - Font loading, navigation stack, camera/image-picker plugin config, and app identity.
+- `__tests__/demo-templates-test.ts`, `__tests__/guest-session-test.tsx`, `__tests__/supabase-test.ts` - Unit tests for template helpers, session/operator state, and delivery URL validation.
+- `eslint.config.js`, `AGENTS.md`, `README.md` - Linting config, development standards, and project overview.
 - `assets/images/demo/` - Bundled sample photos.
 - `couple-photo-booth-updated-markdown-specs/` - Temporary product and technical planning references.

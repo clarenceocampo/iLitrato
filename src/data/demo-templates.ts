@@ -10,7 +10,8 @@ export type DemoFrameId =
   | 'duo'
   | 'duo-sage'
   | 'botanical'
-  | 'grid-blue';
+  | 'grid-blue'
+  | (string & {});
 
 export type DemoLayout = {
   id: DemoLayoutId;
@@ -27,6 +28,7 @@ export type DemoTemplate = {
   layout: DemoLayoutId;
   photoCount: number;
   theme: DemoFrameTheme;
+  backgroundImageUri?: string;
 };
 
 export const DEMO_LAYOUTS: DemoLayout[] = [
@@ -45,6 +47,13 @@ export const DEMO_TEMPLATES: DemoTemplate[] = [
   { id: 'duo-sage', name: 'Garden Postcard', detail: 'Calm botanical green', layout: 'duo', photoCount: 2, theme: 'sage' },
   { id: 'botanical', name: 'Botanical Quartet', detail: 'Calm botanical green', layout: 'grid', photoCount: 4, theme: 'sage' },
   { id: 'grid-blue', name: 'Blue Gallery', detail: 'Cool blue frame', layout: 'grid', photoCount: 4, theme: 'blue' },
+];
+
+export const DEMO_FRAME_THEME_OPTIONS: { id: DemoFrameTheme; label: string }[] = [
+  { id: 'linen', label: 'Linen' },
+  { id: 'sage', label: 'Sage' },
+  { id: 'rose', label: 'Rose' },
+  { id: 'blue', label: 'Blue' },
 ];
 
 const FRAME_THEMES: Record<DemoFrameTheme, { surface: string; border: string; slot: string; caption: string }> = {
@@ -83,3 +92,44 @@ export const DEMO_PHOTOS: ImageSourcePropType[] = [
 ];
 
 export const DEMO_HERO_PHOTO = require('../../assets/images/demo/couple-hero.png');
+
+export function getShotImageSource(
+  photoIndex: number | null | undefined,
+  photoUri?: string | null
+): ImageSourcePropType | null {
+  if (photoUri) return { uri: photoUri };
+  if (photoIndex !== null && photoIndex !== undefined) {
+    return DEMO_PHOTOS[photoIndex % DEMO_PHOTOS.length];
+  }
+  return null;
+}
+
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 2;
+
+export function clampUnit(value: number) {
+  return Math.max(-1, Math.min(1, value));
+}
+
+export function getCropStyle(adjustment: { zoom: number; x: number; y: number }) {
+  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, adjustment.zoom));
+  if (zoom <= 1) {
+    return {
+      position: 'absolute' as const,
+      width: '100%' as const,
+      height: '100%' as const,
+      left: '0%' as const,
+      top: '0%' as const,
+    };
+  }
+  const extra = zoom - 1;
+  const left = -((extra * (1 - clampUnit(adjustment.x))) / 2) * 100;
+  const top = -((extra * (1 - clampUnit(adjustment.y))) / 2) * 100;
+  return {
+    position: 'absolute' as const,
+    width: `${zoom * 100}%` as `${number}%`,
+    height: `${zoom * 100}%` as `${number}%`,
+    left: `${left}%` as `${number}%`,
+    top: `${top}%` as `${number}%`,
+  };
+}

@@ -1,12 +1,16 @@
-import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { captureRef } from 'react-native-view-shot';
 
 import { FlowHeader } from '@/components/flow-header';
 import { FramePreview } from '@/components/frame-preview';
 import { BoothFonts, Colors } from '@/constants/theme';
-import { useGuestSession } from '@/state/guest-session';
+import { uploadKeepsakeToSupabase } from '@/lib/delivery';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { useGuestSession, type DemoStatus } from '@/state/guest-session';
 
 type DeliveryStage = 'preview' | 'status';
 
@@ -16,20 +20,29 @@ export default function DeliveryScreen() {
   const isWide = width >= 900 && width > height;
   const isPortraitTablet = width >= 700 && height >= width;
   const [stage, setStage] = useState<DeliveryStage>('preview');
+  const [isComposing, setIsComposing] = useState(false);
   const isFinishingRef = useRef(false);
+  const frameCaptureRef = useRef<ComponentRef<typeof View> | null>(null);
   const {
     selectedTemplate,
     shotPhotoIndexes,
+    capturedPhotoUris,
     adjustments,
     printStatus,
     uploadStatus,
+    composedImageUri,
+    downloadUrl,
+    deliveryError,
     startDemoDelivery,
     previewDemoFailures,
     retryDemoPrint,
-    retryDemoUpload,
+    setComposedImageUri,
+    setUploadPending,
+    setUploadReady,
+    setUploadFailed,
   } = useGuestSession();
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (isFinishingRef.current) return;
 
     if (shotPhotoIndexes.length !== selectedTemplate.photoCount) {
@@ -37,16 +50,72 @@ export default function DeliveryScreen() {
     } else if (shotPhotoIndexes.includes(null)) {
       router.replace('/camera');
     }
-  }, [router, selectedTemplate.photoCount, shotPhotoIndexes]);
+  }, [router, selectedTemplate.photoCount, shotPhotoIndexes]));
 
-  const confirmPreview = () => {
+  const runUpload = async (imageUri: string) => {
+    setUploadPending();
+    try {
+      const result = await uploadKeepsakeToSupabase({
+        imageUri,
+        layout: selectedTemplate.layout,
+      });
+      setUploadReady(result.downloadUrl);
+    } catch (error) {
+      setUploadFailed(
+        error instanceof Error ? error.message : 'Upload failed. Please try again.'
+      );
+    }
+  };
+
+  const confirmPreview = async () => {
+    if (isComposing) return;
+    setIsComposing(true);
     startDemoDelivery();
+
+    let capturedUri: string | null = composedImageUri;
+    let captureErrorMessage: string | null = null;
+    try {
+      if (frameCaptureRef.current) {
+        capturedUri = await captureRef(frameCaptureRef, {
+          format: 'png',
+          quality: 1,
+          result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile',
+        });
+        setComposedImageUri(capturedUri);
+      }
+    } catch (error) {
+      capturedUri = null;
+      captureErrorMessage = error instanceof Error ? error.message : 'Could not export keepsake image.';
+    } finally {
+      setIsComposing(false);
+    }
+
     setStage('status');
+
+    if (!capturedUri) {
+      setUploadFailed(captureErrorMessage ?? 'Could not export keepsake image. Please go back and try again.');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setUploadFailed('Supabase keys are not configured in .env.local.');
+      return;
+    }
+
+    await runUpload(capturedUri);
+  };
+
+  const handleRetryUpload = () => {
+    if (!composedImageUri) return;
+    void runUpload(composedImageUri);
   };
 
   const finishSession = () => {
     isFinishingRef.current = true;
-    router.dismissTo('/');
+    if (router.canDismiss()) {
+      router.dismissTo('/');
+    } else {
+      router.replace('/');
+    }
   };
 
   return (
@@ -62,15 +131,27 @@ export default function DeliveryScreen() {
           {stage === 'preview' ? (
             <View style={[styles.content, isWide && styles.wideContent, isPortraitTablet && styles.portraitTabletContent]}>
               <View style={[styles.previewStage, isWide && styles.widePreviewStage, isPortraitTablet && styles.portraitTabletPreviewStage]}>
-                <Text style={styles.sampleBadge}>SAMPLE PREVIEW</Text>
+                <Text style={styles.sampleBadge}>FINAL KEEPSAKE</Text>
                 <View style={styles.frameStage}>
                   <FramePreview
                     template={selectedTemplate}
                     photoIndexes={shotPhotoIndexes}
+                    photoUris={capturedPhotoUris}
                     adjustments={adjustments}
                   />
                 </View>
-                <Text style={styles.frameLabel}>{selectedTemplate.name} · sample photos</Text>
+                <View pointerEvents="none" style={styles.offscreenCapture}>
+                  <View ref={frameCaptureRef} collapsable={false} style={styles.captureWrapper}>
+                    <FramePreview
+                      template={selectedTemplate}
+                      photoIndexes={shotPhotoIndexes}
+                      photoUris={capturedPhotoUris}
+                      adjustments={adjustments}
+                      highRes
+                    />
+                  </View>
+                </View>
+                <Text style={styles.frameLabel}>{selectedTemplate.name}</Text>
               </View>
 
               <View style={[styles.deliveryChoices, isWide && styles.wideDeliveryChoices, isPortraitTablet && styles.portraitTabletDeliveryChoices]}>
@@ -80,16 +161,17 @@ export default function DeliveryScreen() {
                 </Text>
 
                 <DeliveryOption icon="▣" title="Physical print" detail="Print status shown after confirmation" />
-                <DeliveryOption icon="▦" title="Digital QR download" detail="Available after upload is confirmed" />
+                <DeliveryOption icon="▦" title="Digital QR download" detail="Uploads finished keepsake and generates a 7-day QR link" />
 
                 <Pressable
                   accessibilityRole="button"
+                  disabled={isComposing}
                   onPress={confirmPreview}
-                  style={({ pressed }) => [styles.primaryButton, isPortraitTablet && styles.portraitTabletPrimaryButton, pressed && styles.pressed]}>
-                  <Text style={styles.primaryButtonText}>Confirm finished photo</Text>
+                  style={({ pressed }) => [styles.primaryButton, isPortraitTablet && styles.portraitTabletPrimaryButton, pressed && styles.pressed, isComposing && styles.disabledButton]}>
+                  <Text style={styles.primaryButtonText}>{isComposing ? 'Preparing keepsake…' : 'Confirm finished photo'}</Text>
                   <Text style={styles.buttonArrow}>→</Text>
                 </Pressable>
-                <Text style={styles.demoNote}>This demo advances to sample delivery states only.</Text>
+                <Text style={styles.demoNote}>Your keepsake will be exported and uploaded for QR download.</Text>
               </View>
             </View>
           ) : (
@@ -115,11 +197,17 @@ export default function DeliveryScreen() {
                   icon="☁"
                   title="Digital delivery"
                   status={uploadStatus}
-                  readyText="Sample upload ready"
-                  failedText="Upload paused (demo)"
-                  description={uploadStatus === 'failed' ? 'The demo QR stays hidden until the sample upload is ready.' : 'Seven-day download window · simulated only.'}
-                  actionLabel="Retry sample upload"
-                  onRetry={retryDemoUpload}
+                  readyText="Uploaded · 7-day link ready"
+                  failedText="Upload failed"
+                  description={
+                    uploadStatus === 'failed'
+                      ? deliveryError ?? 'The QR stays hidden until the upload succeeds.'
+                      : uploadStatus === 'uploading'
+                        ? 'Uploading keepsake to private storage…'
+                        : 'Seven-day private download link ready.'
+                  }
+                  actionLabel="Retry upload"
+                  onRetry={handleRetryUpload}
                 />
                 <Pressable
                   accessibilityRole="button"
@@ -130,17 +218,25 @@ export default function DeliveryScreen() {
               </View>
 
               <View style={[styles.qrPanel, isWide && styles.wideQrPanel, isPortraitTablet && styles.portraitTabletQrPanel]}>
-                {uploadStatus === 'ready' ? (
+                {uploadStatus === 'ready' && downloadUrl ? (
                   <>
-                    <DemoQrPlaceholder />
+                    <View accessibilityLabel="Scannable QR code for keepsake download" style={styles.qrCode}>
+                      <QRCode value={downloadUrl} size={172} color={Colors.light.primary} backgroundColor="#FFFFFF" />
+                    </View>
                     <Text style={styles.qrTitle}>Scan to download</Text>
-                    <Text style={styles.qrDescription}>Demo QR · not scannable</Text>
+                    <Text style={styles.qrDescription}>Private 7-day link · scan with your phone camera</Text>
                   </>
+                ) : uploadStatus === 'uploading' ? (
+                  <View style={styles.qrPending}>
+                    <ActivityIndicator size="large" color={Colors.light.primary} />
+                    <Text style={styles.qrTitle}>Uploading keepsake…</Text>
+                    <Text style={styles.qrDescription}>Preparing your private 7-day QR download link.</Text>
+                  </View>
                 ) : (
                   <View style={styles.qrPending}>
                     <View style={styles.pendingIcon}><Text style={styles.pendingGlyph}>↥</Text></View>
-                    <Text style={styles.qrTitle}>QR preview unavailable</Text>
-                    <Text style={styles.qrDescription}>A real QR appears only after a server confirms the photo is available.</Text>
+                    <Text style={styles.qrTitle}>QR unavailable</Text>
+                    <Text style={styles.qrDescription}>A scannable QR appears only after your keepsake upload succeeds.</Text>
                   </View>
                 )}
                 <Pressable
@@ -183,7 +279,7 @@ function StatusCard({
 }: {
   icon: string;
   title: string;
-  status: 'waiting' | 'ready' | 'failed';
+  status: DemoStatus;
   readyText: string;
   failedText: string;
   description: string;
@@ -197,7 +293,7 @@ function StatusCard({
         <View style={styles.statusCopy}>
           <Text style={styles.statusTitle}>{title}</Text>
           <Text style={[styles.statusLabel, status === 'failed' && styles.statusFailed]}>
-            {status === 'failed' ? failedText : status === 'ready' ? readyText : 'Waiting'}
+            {status === 'failed' ? failedText : status === 'ready' ? readyText : status === 'uploading' ? 'Uploading…' : 'Waiting'}
           </Text>
         </View>
         <View style={[styles.stateDot, status === 'ready' && styles.stateDotReady, status === 'failed' && styles.stateDotFailed]} />
@@ -208,25 +304,6 @@ function StatusCard({
           <Text style={styles.retryButtonText}>{actionLabel}</Text>
         </Pressable>
       ) : null}
-    </View>
-  );
-}
-
-function DemoQrPlaceholder() {
-  const cells = Array.from({ length: 121 }, (_, index) => {
-    const row = Math.floor(index / 11);
-    const column = index % 11;
-    const finder = (row < 3 && column < 3) || (row < 3 && column > 7) || (row > 7 && column < 3);
-    const edge = finder && (row % 8 === 0 || column % 8 === 0 || row % 8 === 2 || column % 8 === 2);
-    const center = finder && row % 8 === 1 && column % 8 === 1;
-    const filled = finder ? edge || center : (row * 7 + column * 5 + row * column) % 4 === 0;
-    return <View key={index} style={[styles.qrCell, filled && styles.qrCellFilled]} />;
-  });
-
-  return (
-    <View accessibilityLabel="Demo QR placeholder, not scannable" style={styles.qrCode}>
-      <View style={styles.qrGrid}>{cells}</View>
-      <View style={styles.qrStamp}><Text style={styles.qrStampText}>DEMO</Text></View>
     </View>
   );
 }
@@ -245,6 +322,8 @@ const styles = StyleSheet.create({
   portraitTabletPreviewStage: { width: '100%', maxWidth: 820, minHeight: 390, alignSelf: 'center' },
   sampleBadge: { alignSelf: 'flex-start', color: '#75674F', backgroundColor: '#FFFFFF', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, fontFamily: BoothFonts.mono, fontSize: 9, letterSpacing: 0.5 },
   frameStage: { flex: 1, width: '100%', minHeight: 300, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
+  offscreenCapture: { position: 'absolute', left: -9999, top: 0, opacity: 1 },
+  captureWrapper: { alignItems: 'center', justifyContent: 'center' },
   frameLabel: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 11, textAlign: 'center' },
   deliveryChoices: { gap: 13 },
   wideDeliveryChoices: { flex: 0.95, justifyContent: 'center' },
@@ -262,6 +341,7 @@ const styles = StyleSheet.create({
   includedMark: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#E7F5EC', alignItems: 'center', justifyContent: 'center' },
   includedCheck: { color: '#0E381C', fontFamily: BoothFonts.bodyMedium, fontSize: 12 },
   primaryButton: { minHeight: 58, width: '100%', borderRadius: 30, backgroundColor: Colors.light.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 18, marginTop: 3 },
+  disabledButton: { opacity: 0.55 },
   portraitTabletPrimaryButton: { maxWidth: 520, alignSelf: 'center' },
   primaryButtonText: { color: '#FFFFFF', fontFamily: BoothFonts.bodyMedium, fontSize: 14 },
   buttonArrow: { color: '#FFFFFF', fontFamily: BoothFonts.body, fontSize: 20 },
@@ -295,11 +375,6 @@ const styles = StyleSheet.create({
   wideQrPanel: { flex: 0.9, minHeight: 500 },
   portraitTabletQrPanel: { width: '100%', maxWidth: 760, minHeight: 360, alignSelf: 'center' },
   qrCode: { width: 198, height: 198, backgroundColor: '#FFFFFF', borderRadius: 12, alignItems: 'center', justifyContent: 'center', padding: 12 },
-  qrGrid: { width: '100%', height: '100%', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start' },
-  qrCell: { width: '9.09%', height: '9.09%', backgroundColor: '#FFFFFF' },
-  qrCellFilled: { backgroundColor: '#18181B' },
-  qrStamp: { position: 'absolute', minWidth: 66, height: 30, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 6, backgroundColor: Colors.light.primary, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }] },
-  qrStampText: { color: '#FFFFFF', fontFamily: BoothFonts.mono, fontSize: 12, fontWeight: '700', letterSpacing: 1 },
   qrTitle: { color: Colors.light.text, fontFamily: BoothFonts.display, fontSize: 22, textAlign: 'center' },
   qrDescription: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 11, lineHeight: 17, textAlign: 'center', maxWidth: 270 },
   qrPending: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 18 },

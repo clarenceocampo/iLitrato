@@ -1,18 +1,21 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { OperatorModal } from '@/components/operator-modal';
 import { BoothFonts, Colors } from '@/constants/theme';
 import { DEMO_HERO_PHOTO } from '@/data/demo-templates';
 import { useGuestSession } from '@/state/guest-session';
 
+const emptySubscribe = () => () => {};
+
 export default function WelcomeScreen() {
   const router = useRouter();
   const { width, height } = useWindowDimensions();
-  const [layoutReady, setLayoutReady] = useState(Platform.OS !== 'web');
-  useEffect(() => setLayoutReady(true), []);
+  const isClient = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const layoutReady = Platform.OS !== 'web' || isClient;
   const isWide = layoutReady && width >= 1100;
   const isPortrait = (!layoutReady && Platform.OS === 'web') || (height > width && width <= 1200);
   const isCenteredLandscape = layoutReady && !isWide && width > height && width >= 700;
@@ -24,7 +27,8 @@ export default function WelcomeScreen() {
   const portraitDescriptionSize = isTabletPortrait ? 20 : 16;
   const portraitButtonHeight = isTabletPortrait ? 72 : 60;
   const portraitIconSize = isTabletPortrait ? 48 : 36;
-  const { clearSession, sessionLayoutId } = useGuestSession();
+  const { clearSession, sessionLayoutId, eventLabel } = useGuestSession();
+  const [showOperatorModal, setShowOperatorModal] = useState(false);
 
   useFocusEffect(useCallback(() => {
     if (sessionLayoutId !== null) clearSession();
@@ -40,10 +44,13 @@ export default function WelcomeScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={[styles.page, isWide && styles.widePage, isCenteredLandscape && styles.centeredLandscapePage, isPortrait && [styles.portraitPage, { padding: portraitPadding }]]}>
           <View style={[styles.header, isPortrait && { minHeight: isTabletPortrait ? 72 : 48 }]}>
-            <View style={styles.brand}>
+            <Pressable
+              delayLongPress={2500}
+              onLongPress={() => setShowOperatorModal(true)}
+              style={styles.brand}>
               <CameraMark size={isPortrait ? (isTabletPortrait ? 64 : 44) : 40} />
               <Text style={[styles.brandName, isPortrait && { fontSize: isTabletPortrait ? 32 : 22 }]}>iLitrato</Text>
-            </View>
+            </Pressable>
             <View style={[styles.sampleBadge, isPortrait && { paddingHorizontal: isTabletPortrait ? 16 : 11, paddingVertical: isTabletPortrait ? 10 : 8 }]}>
               <View style={styles.sampleDot} />
               <Text style={[styles.sampleLabel, isPortrait && { fontSize: portraitSmallSize }]}>SAMPLE PREVIEW</Text>
@@ -52,7 +59,7 @@ export default function WelcomeScreen() {
 
           <View style={[styles.main, isWide && styles.wideMain, isCenteredLandscape && styles.centeredLandscapeMain, isPortrait && styles.portraitMain]}>
             <View style={[styles.copy, isWide && styles.wideCopy, isCenteredLandscape && styles.centeredLandscapeCopy, isPortrait && styles.portraitCopy]}>
-              <Text style={[styles.eyebrow, isPortrait && { fontSize: portraitSmallSize }]}>A MOMENT TO KEEP</Text>
+              <Text style={[styles.eyebrow, isPortrait && { fontSize: portraitSmallSize }]}>{eventLabel}</Text>
               <Text style={[styles.title, isWide && styles.wideTitle, isCenteredLandscape && styles.centeredLandscapeTitle, isPortrait && { fontSize: portraitTitleSize, lineHeight: portraitTitleSize * 1.12, textAlign: 'center' }]}>Tap to begin your photo session</Text>
               <Text style={[styles.description, isWide && styles.wideDescription, isCenteredLandscape && styles.centeredLandscapeDescription, isPortrait && { fontSize: portraitDescriptionSize, textAlign: 'center', maxWidth: isTabletPortrait ? 560 : 380 }]}>
                 Pick a frame, pose together, and preview a keepsake made for your moment.
@@ -97,6 +104,7 @@ export default function WelcomeScreen() {
           <Text style={[styles.footer, isPortrait && { fontSize: portraitSmallSize }]}>Made for moments worth remembering</Text>
         </View>
       </ScrollView>
+      <OperatorModal visible={showOperatorModal} onClose={() => setShowOperatorModal(false)} />
     </SafeAreaView>
   );
 }

@@ -39,3 +39,14 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Development Standards
+
+- Inspect the existing codebase before making changes, follow existing language and framework conventions, and reuse existing components and utilities when suitable.
+- Keep implementations simple, modular, secure, accessible, responsive, performant, and maintainable.
+- Apply KISS, DRY, YAGNI, SOLID, and Separation of Concerns where appropriate; favor high cohesion, low coupling, and composition when it keeps the design simpler.
+- Validate untrusted input, protect secrets, enforce authorization on the server, and handle errors safely.
+- Provide appropriate UI states and test critical functionality.
+- Avoid overengineering, needless abstractions, duplicated logic, unnecessary dependencies, and unrelated modifications.
+- Preserve existing behavior unless the requested change requires otherwise.
+- Explain significant decisions and ask before making major assumptions.
