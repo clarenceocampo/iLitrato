@@ -38,10 +38,12 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function generateTokenHex(): string {
-  const bytes = new Uint8Array(32);
+function generateShortToken(): string {
+  const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 Deno.serve(async (req) => {
@@ -83,7 +85,7 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Invalid image file content' }, { status: 400, headers: corsHeaders });
     }
 
-    const token = generateTokenHex();
+    const token = generateShortToken();
     const tokenHash = await sha256Hex(token);
     const storagePath = `deliveries/${crypto.randomUUID()}.${ext}`;
 
@@ -112,8 +114,8 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Failed to create delivery record' }, { status: 500, headers: corsHeaders });
     }
 
-    const downloadUrl = `${supabaseUrl}/functions/v1/download-delivery?token=${token}`;
-    return Response.json({ downloadUrl, expiresAt: row.expires_at }, { status: 201, headers: corsHeaders });
+    const downloadUrl = `${supabaseUrl}/functions/v1/download-delivery?t=${token}`;
+    return Response.json({ token, downloadUrl, expiresAt: row.expires_at }, { status: 201, headers: corsHeaders });
   } catch {
     return Response.json({ error: 'Invalid upload request' }, { status: 400, headers: corsHeaders });
   }

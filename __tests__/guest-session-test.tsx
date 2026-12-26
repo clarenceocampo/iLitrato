@@ -42,22 +42,27 @@ describe('GuestSessionProvider', () => {
     expect(result.current.selectedTemplateId).toBe('polaroid-rose');
   });
 
-  it('runs capture, retake, adjustments, delivery status, and clearSession', async () => {
+  it('runs capture, retake, adjustments, and clearSession', async () => {
     const { result } = await renderHook(() => useGuestSession(), { wrapper });
 
     await act(() => result.current.startSession('duo'));
     expect(result.current.sessionLayoutId).toBe('duo');
     expect(result.current.shotPhotoIndexes).toEqual([null, null]);
 
-    await act(() => result.current.captureMockShot());
-    await act(() => result.current.captureMockShot());
+    await act(() => result.current.capturePhoto('file:///tmp/photo-1.jpg'));
+    await act(() => result.current.capturePhoto('file:///tmp/photo-2.jpg'));
     expect(result.current.shotPhotoIndexes).toEqual([0, 1]);
+    expect(result.current.capturedPhotoUris).toEqual(['file:///tmp/photo-1.jpg', 'file:///tmp/photo-2.jpg']);
 
-    // Retake slot 0 advances to next demo photo
+    // Unsafe media URI should be rejected
     await act(() => result.current.requestRetake(0));
     expect(result.current.retakeShotIndex).toBe(0);
-    await act(() => result.current.captureMockShot());
-    expect(result.current.shotPhotoIndexes[0]).toBe(1);
+    await act(() => result.current.capturePhoto('javascript:alert(1)'));
+    expect(result.current.capturedPhotoUris[0]).toBe('file:///tmp/photo-1.jpg');
+
+    // Valid retake replaces slot 0
+    await act(() => result.current.capturePhoto('file:///tmp/photo-1-retake.jpg'));
+    expect(result.current.capturedPhotoUris[0]).toBe('file:///tmp/photo-1-retake.jpg');
     expect(result.current.retakeShotIndex).toBeNull();
 
     // Adjustments clamp x/y to [-1, 1] and reset when zooming back to 100%
@@ -70,16 +75,6 @@ describe('GuestSessionProvider', () => {
     await act(() => result.current.adjustShot(0, { zoom: 1.8, x: 0.25, y: -0.25 }));
     await act(() => result.current.resetAdjustment(0));
     expect(result.current.adjustments[0]).toEqual({ zoom: 1, x: 0, y: 0 });
-
-    // Delivery status transitions
-    await act(() => result.current.previewDemoFailures());
-    expect(result.current.printStatus).toBe('failed');
-    expect(result.current.uploadStatus).toBe('failed');
-
-    await act(() => result.current.retryDemoPrint());
-    await act(() => result.current.retryDemoUpload());
-    expect(result.current.printStatus).toBe('ready');
-    expect(result.current.uploadStatus).toBe('ready');
 
     // Clearing session resets sessionLayoutId and defaults to strip
     await act(() => result.current.clearSession());
@@ -129,10 +124,15 @@ describe('GuestSessionProvider', () => {
     expect(saved).toBe(false);
 
     await act(() => {
-      saved = result.current.updateOperatorSettings({ eventLabel: 'clarence & alex', operatorPin: '4321' });
+      saved = result.current.updateOperatorSettings({
+        eventLabel: 'clarence & alex',
+        operatorPin: '4321',
+        autoPrintEnabled: false,
+      });
     });
     expect(saved).toBe(true);
     expect(result.current.eventLabel).toBe('CLARENCE & ALEX');
+    expect(result.current.autoPrintEnabled).toBe(false);
 
     await act(() => result.current.lockOperator());
     expect(result.current.isOperatorUnlocked).toBe(false);

@@ -1,6 +1,6 @@
 # Development Status
 
-**Last reviewed:** 2026-12-19
+**Last reviewed:** 2026-12-26
 
 ## Objective and phase
 
@@ -9,9 +9,9 @@ Build iLitrato, a self-service couple photo booth app for iPhone, iPad, and Andr
 ## Current flow
 
 - Home leads into Step 1: choose a photo layout.
-- Step 2 supports live camera capture (`CameraView`, front/back flip, permission handling, countdown, and retake controls with "Let’s try that once again.") as well as a sample-preview fallback.
+- Step 2 prompts directly for camera access (`CameraView`, front/back flip, countdown, and retake controls with "Let’s try that once again."); sample-preview fallback was removed so guests always capture live photos.
 - Step 3 lets guests choose a frame compatible with the selected layout (including frames published from Operator Mode), tap slots directly on the pinned live strip preview, pinch-to-zoom (`100%–200%`) and drag-to-reposition photos in place, and retake individual shots.
-- Step 4 captures an offscreen `highRes` keepsake PNG (`react-native-view-shot`, `html2canvas-pro` on web), uploads it to Supabase (`create-delivery` Edge Function → private `keepsakes` bucket + `public.deliveries` table), and renders a scannable QR code (`react-native-qrcode-svg`) that redirects (`302`) to a 120-second signed download URL (`download-delivery`). Booth printer status remains simulated.
+- Step 4 captures an offscreen `highRes` keepsake PNG (`react-native-view-shot`, `html2canvas-pro` on web), automatically prints on web when `autoPrintEnabled` is on (`src/lib/print.ts`, compatible with Chrome `--kiosk --kiosk-printing`), uploads the PNG to Supabase (`create-delivery` Edge Function → private `keepsakes` bucket + `public.deliveries` table), and renders a scannable QR code (`react-native-qrcode-svg`) that redirects (`302`) to a 120-second signed download URL (`download-delivery`). Guest view shows a simple print status without retry/demo buttons, while Operator Mode (`src/app/operator.tsx`) manages `autoPrintEnabled` and test prints.
 - Finish returns to Home (`dismissTo('/')` with `replace('/')` fallback) and clears the session when Home regains focus; `useFocusEffect` route guards prevent background screens in the stack from redirecting back to Step 2.
 - Hidden Operator Mode: 2.5-second long-press on the `iLitrato` Home logo opens a 4-digit PIN gate (`OperatorModal` with 5-attempt / 30s lockout) leading to `/operator` (`OperatorScreen`) for browsing/filtering frames, importing custom artwork, toggling Guest Mode visibility, and editing booth settings.
 
@@ -20,13 +20,14 @@ Layout choices include a three-photo vertical strip, single keepsake, two-photo 
 ## Completed
 
 - Responsive screens for Home, layout selection, capture, editing/review, delivery, and full-screen Operator Mode.
-- Shared in-memory session state (`GuestSessionProvider`) for chosen layout/frame, captured photo URIs, sample fallback captures, retakes, adjustments, composed PNG URI, QR delivery state, custom frames, and Operator PIN lockout.
-- Live camera integration with `expo-camera` (`CameraView`, `useCameraPermissions`, `takePictureAsync`, `app.json` plugin config), front/back camera toggle, permission/error UI states, sample-preview fallback, and narrow-phone camera stage centering fix.
+- Shared in-memory session state (`GuestSessionProvider`) for chosen layout/frame, captured photo URIs, retakes, adjustments, composed PNG URI, QR delivery state, custom frames, `autoPrintEnabled`, and Operator PIN lockout (with unused mock/demo actions removed and `isSafeMediaUri` / length validation added).
+- Live camera integration with `expo-camera` (`CameraView`, `useCameraPermissions`, `takePictureAsync`, `app.json` plugin config), automatic permission prompt, front/back camera toggle, permission-denied UI states, and narrow-phone camera stage centering fix.
 - Warning before changing layouts after photos have been captured.
 - Real-time strip preview & direct editing in Step 3: pinned live preview on phones/portrait tablets, percentage-based crop/pan (`getCropStyle`, `100%–200%` zoom), direct drag-to-pan and pinch-to-zoom on `FramePreview` slots, and removal of the redundant thumbnail row and nudge D-pad.
-- Hidden Operator Mode (Approach 1): 2.5-second long-press on the `iLitrato` logo on Home opens an auto-closing 4-digit PIN gate (`OperatorModal`) that unlocks `/operator` (`src/app/operator.tsx`) with visual frame previews, layout/status filtering, custom frame artwork import (`expo-image-picker`), Guest Mode publishing toggles, booth settings, and "Lock to Guest Mode".
+- Hidden Operator Mode (Approach 1): 2.5-second long-press on the `iLitrato` logo on Home opens an auto-closing 4-digit PIN gate (`OperatorModal`) that unlocks `/operator` (`src/app/operator.tsx`) with visual frame previews (2-column compact grid on mobile), layout/status filtering, custom frame artwork import (`expo-image-picker`), Guest Mode publishing toggles, booth settings, and "Lock to Guest Mode".
 - Real keepsake composition & live 7-day QR delivery pipeline: `highRes` offscreen `FramePreview` capture (`react-native-view-shot` + `html2canvas-pro` for web), `react-native-qrcode-svg` scannable QR rendering, `src/lib/supabase.ts` (`normalizeSupabaseOrigin`), `src/lib/delivery.ts` upload client, `supabase/schema.sql`, and Supabase Edge Functions (`create-delivery`, `download-delivery`).
-- Security hardening & refactoring: `MAX_PIN_ATTEMPTS = 5` / 30s PIN cooldown, 20s upload `AbortController` timeout, `https://` delivery URL validation (`isValidDeliveryUrl`), Edge Function magic-byte image validation (PNG/JPEG/WEBP), `X-Content-Type-Options: nosniff` & `Referrer-Policy: no-referrer` headers, safe server error logging, and shared `DEMO_FRAME_THEME_OPTIONS`.
+- Security hardening & refactoring: `MAX_PIN_ATTEMPTS = 5` / 30s PIN cooldown, 20s upload `AbortController` timeout, `https://` delivery URL validation (`isValidDeliveryUrl`), `isSafeMediaUri` & length bounds on captures/frames/labels, `vercel.json` web security headers (`nosniff`, `DENY`, `no-referrer`, `Permissions-Policy`), Edge Function magic-byte image validation (PNG/JPEG/WEBP), `X-Content-Type-Options: nosniff` & `Referrer-Policy: no-referrer` headers, safe server error logging, and shared `DEMO_FRAME_THEME_OPTIONS`.
+- Web printing & Kiosk Mode support: `src/lib/print.ts` (`4×6` / `6×4` print HTML + hidden iframe print in `delivery.tsx`), static web export (`app.json` `"output": "static"`), guest-friendly print status in `delivery.tsx`, and `autoPrintEnabled` toggle, test print, fullscreen toggle, and Kiosk Lock / Device Exit instructions (including Windows Assigned Access) in `src/app/operator.tsx`.
 - Codebase cleanup, ESLint (`eslint.config.js`), Jest + React Native Testing Library (`jest-expo`), `README.md` `## Overview`, and `AGENTS.md` `## Development Standards`.
 
 ## In progress and pending
@@ -73,10 +74,10 @@ Layout choices include a three-photo vertical strip, single keepsake, two-photo 
 
 ## Latest validation
 
-- `npm.cmd test`: 3 passed suites, 17 passed tests (after security hardening & refactoring).
-- `npx.cmd tsc --noEmit`: passed with exit code `0` (after security hardening & refactoring).
-- `npx.cmd expo lint`: passed with exit code `0` (after security hardening & refactoring).
-- User verified live camera on web and Android phone, and verified live Supabase QR upload and phone download.
+- `npm.cmd test`: 4 passed suites, 21 passed tests (after unused demo cleanup & `vercel.json` security hardening).
+- `npx.cmd tsc --noEmit`: passed with exit code `0` (after unused demo cleanup & `vercel.json` security hardening).
+- `npx.cmd expo lint`: passed with exit code `0` (after unused demo cleanup & `vercel.json` security hardening).
+- User verified live camera on web and Android phone, and verified live Supabase QR upload (via `XMLHttpRequest` on native) and phone download.
 
 ## Next recommended task
 
@@ -86,7 +87,7 @@ Implement local persistence (`AsyncStorage` / `expo-file-system`) for imported c
 
 - `src/app/index.tsx` - Home screen, starts a session, clears the prior session on focus, and hosts the hidden long-press Operator trigger.
 - `src/app/templates.tsx` - Step 1 layout selection and layout-change confirmation.
-- `src/app/camera.tsx` - Step 2 live camera capture (`CameraView`), sample fallback, countdown, layout preview, and retake.
+- `src/app/camera.tsx` - Step 2 live camera capture (`CameraView`), automatic permission prompt, countdown, layout preview, and retake.
 - `src/app/review.tsx` - Step 3 compatible frame selection, pinned live preview, and direct pinch/drag editing.
 - `src/app/delivery.tsx` - Step 4 `highRes` keepsake export, Supabase upload, scannable QR code, and finish navigation.
 - `src/app/operator.tsx` - Full-screen Operator Mode dashboard for frame filtering, visual previews, custom frame import/publishing, and booth settings.
@@ -94,10 +95,10 @@ Implement local persistence (`AsyncStorage` / `expo-file-system`) for imported c
 - `src/components/frame-preview.tsx` - Shared layout/frame rendering with direct drag/pinch editing and `highRes` export mode.
 - `src/state/guest-session.tsx` - Shared in-memory session state, operator PIN lockout, custom frames, and reset behavior.
 - `src/data/demo-templates.ts` - Layouts, frame compatibility, `DEMO_FRAME_THEME_OPTIONS`, `getCropStyle`, and `getShotImageSource`.
-- `src/lib/supabase.ts`, `src/lib/delivery.ts` - Supabase origin normalization, client config, and upload/URL-validation service.
+- `src/lib/supabase.ts`, `src/lib/delivery.ts`, `src/lib/print.ts` - Supabase origin normalization/upload service, URL validation, and web print service.
 - `supabase/schema.sql`, `supabase/functions/create-delivery/`, `supabase/functions/download-delivery/` - Database schema and 7-day QR delivery Edge Functions.
 - `src/app/_layout.tsx`, `app.json` - Font loading, navigation stack, camera/image-picker plugin config, and app identity.
-- `__tests__/demo-templates-test.ts`, `__tests__/guest-session-test.tsx`, `__tests__/supabase-test.ts` - Unit tests for template helpers, session/operator state, and delivery URL validation.
-- `eslint.config.js`, `AGENTS.md`, `README.md` - Linting config, development standards, and project overview.
+- `__tests__/demo-templates-test.ts`, `__tests__/guest-session-test.tsx`, `__tests__/supabase-test.ts`, `__tests__/print-test.ts` - Unit tests for template helpers, session/operator state, delivery URL validation, and print service.
+- `eslint.config.js`, `vercel.json`, `AGENTS.md`, `README.md` - Linting config, Vercel static hosting & security headers, development standards, and project overview.
 - `assets/images/demo/` - Bundled sample photos.
 - `couple-photo-booth-updated-markdown-specs/` - Temporary product and technical planning references.

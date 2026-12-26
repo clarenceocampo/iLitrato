@@ -21,9 +21,20 @@ export const DEFAULT_OPERATOR_PIN = '1234';
 export const DEFAULT_EVENT_LABEL = 'A MOMENT TO KEEP';
 export const MAX_PIN_ATTEMPTS = 5;
 export const PIN_LOCKOUT_MS = 30000;
+const MAX_LABEL_LENGTH = 40;
 
 export function isValidOperatorPin(pin: string) {
   return /^\d{4}$/.test(pin);
+}
+
+export function isSafeMediaUri(uri: string): boolean {
+  return (
+    uri.startsWith('data:image/') ||
+    uri.startsWith('blob:') ||
+    uri.startsWith('file://') ||
+    uri.startsWith('content://') ||
+    uri.startsWith('https://')
+  );
 }
 
 type GuestSessionValue = {
@@ -41,7 +52,9 @@ type GuestSessionValue = {
   composedImageUri: string | null;
   downloadUrl: string | null;
   deliveryError: string | null;
+  printError: string | null;
   eventLabel: string;
+  autoPrintEnabled: boolean;
   isOperatorUnlocked: boolean;
   isDefaultOperatorPin: boolean;
   pinLockoutUntil: number | null;
@@ -52,23 +65,25 @@ type GuestSessionValue = {
   selectFrame: (templateId: DemoTemplate['id']) => void;
   startSession: (layoutId: DemoLayoutId) => void;
   capturePhoto: (uri: string, slotIndex?: number) => void;
-  captureMockShot: (slotIndex?: number) => void;
   requestRetake: (slotIndex: number) => void;
   setActiveShot: (slotIndex: number) => void;
   adjustShot: (slotIndex: number, adjustment: Partial<ShotAdjustment>) => void;
   resetAdjustment: (slotIndex: number) => void;
   startDemoDelivery: () => void;
-  previewDemoFailures: () => void;
-  retryDemoPrint: () => void;
-  retryDemoUpload: () => void;
   setComposedImageUri: (uri: string | null) => void;
+  setPrintReady: () => void;
+  setPrintFailed: (error: string) => void;
   setUploadPending: () => void;
   setUploadReady: (downloadUrl: string) => void;
   setUploadFailed: (error: string) => void;
   clearSession: () => void;
   unlockOperator: (pin: string) => boolean;
   lockOperator: () => void;
-  updateOperatorSettings: (settings: { eventLabel?: string; operatorPin?: string }) => boolean;
+  updateOperatorSettings: (settings: {
+    eventLabel?: string;
+    operatorPin?: string;
+    autoPrintEnabled?: boolean;
+  }) => boolean;
   importCustomFrame: (input: {
     name: string;
     layout: DemoLayoutId;
@@ -98,13 +113,14 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
   const [composedImageUri, setComposedImageUri] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [deliveryError, setDeliveryError] = useState<string | null>(null);
+  const [printError, setPrintError] = useState<string | null>(null);
   const [operatorPin, setOperatorPin] = useState(DEFAULT_OPERATOR_PIN);
   const [failedPinAttempts, setFailedPinAttempts] = useState(0);
   const [pinLockoutUntil, setPinLockoutUntil] = useState<number | null>(null);
   const [eventLabel, setEventLabel] = useState(DEFAULT_EVENT_LABEL);
+  const [autoPrintEnabled, setAutoPrintEnabled] = useState(true);
   const [isOperatorUnlocked, setIsOperatorUnlocked] = useState(false);
   const [customFrames, setCustomFrames] = useState<CustomFrame[]>([]);
-  const photoCursor = useRef(0);
   const customFrameCounter = useRef(1);
 
   const getAvailableFramesForLayout = (layoutId: DemoLayoutId): DemoTemplate[] => {
@@ -143,10 +159,11 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
     setComposedImageUri(null);
     setDownloadUrl(null);
     setDeliveryError(null);
-    photoCursor.current = 0;
+    setPrintError(null);
   }, []);
 
   const capturePhoto = (uri: string, requestedSlot?: number) => {
+    if (!isSafeMediaUri(uri)) return;
     const slotIndex = requestedSlot ?? retakeShotIndex ?? shotPhotoIndexes.findIndex((photo) => photo === null);
     if (slotIndex < 0 || slotIndex >= shotPhotoIndexes.length) return;
 
@@ -156,21 +173,7 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
     setRetakeShotIndex(null);
   };
 
-  const captureMockShot = (requestedSlot?: number) => {
-    const slotIndex = requestedSlot ?? retakeShotIndex ?? shotPhotoIndexes.findIndex((photo) => photo === null);
-    if (slotIndex < 0 || slotIndex >= shotPhotoIndexes.length) return;
-
-    const photoIndex = photoCursor.current % DEMO_PHOTOS.length;
-    photoCursor.current += 1;
-    setShotPhotoIndexes((current) => current.map((photo, index) => (index === slotIndex ? photoIndex : photo)));
-    setCapturedPhotoUris((current) => current.map((existing, index) => (index === slotIndex ? null : existing)));
-    setActiveShot(slotIndex);
-    setRetakeShotIndex(null);
-  };
-
   const requestRetake = (slotIndex: number) => {
-    const previousPhoto = shotPhotoIndexes[slotIndex];
-    photoCursor.current = previousPhoto === null || previousPhoto === undefined ? 0 : (previousPhoto + 1) % DEMO_PHOTOS.length;
     setActiveShot(slotIndex);
     setRetakeShotIndex(slotIndex);
   };
@@ -199,9 +202,14 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
     setUploadStatus('ready');
   };
 
-  const previewDemoFailures = () => {
+  const setPrintReady = () => {
+    setPrintError(null);
+    setPrintStatus('ready');
+  };
+
+  const setPrintFailed = (error: string) => {
+    setPrintError(error);
     setPrintStatus('failed');
-    setUploadStatus('failed');
   };
 
   const setUploadPending = () => {
@@ -252,16 +260,27 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
     setIsOperatorUnlocked(false);
   };
 
-  const updateOperatorSettings = ({ eventLabel: nextLabel, operatorPin: nextPin }: { eventLabel?: string; operatorPin?: string }) => {
+  const updateOperatorSettings = ({
+    eventLabel: nextLabel,
+    operatorPin: nextPin,
+    autoPrintEnabled: nextAutoPrint,
+  }: {
+    eventLabel?: string;
+    operatorPin?: string;
+    autoPrintEnabled?: boolean;
+  }) => {
     if (nextPin !== undefined && !isValidOperatorPin(nextPin)) {
       return false;
     }
     if (nextLabel !== undefined) {
-      const trimmed = nextLabel.trim();
+      const trimmed = nextLabel.trim().slice(0, MAX_LABEL_LENGTH);
       setEventLabel(trimmed.length > 0 ? trimmed.toUpperCase() : DEFAULT_EVENT_LABEL);
     }
     if (nextPin !== undefined) {
       setOperatorPin(nextPin);
+    }
+    if (nextAutoPrint !== undefined) {
+      setAutoPrintEnabled(nextAutoPrint);
     }
     return true;
   };
@@ -278,15 +297,16 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
     backgroundImageUri?: string;
   }): CustomFrame => {
     const layoutConfig = getDemoLayout(layout);
-    const trimmedName = name.trim() || `Custom ${layoutConfig.name}`;
+    const trimmedName = name.trim().slice(0, MAX_LABEL_LENGTH) || `Custom ${layoutConfig.name}`;
+    const safeArtworkUri = backgroundImageUri && isSafeMediaUri(backgroundImageUri) ? backgroundImageUri : undefined;
     const newFrame: CustomFrame = {
       id: `custom-${customFrameCounter.current++}`,
       name: trimmedName,
-      detail: backgroundImageUri ? 'Custom imported artwork' : 'Custom operator frame',
+      detail: safeArtworkUri ? 'Custom imported artwork' : 'Custom operator frame',
       layout,
       photoCount: layoutConfig.photoCount,
       theme,
-      backgroundImageUri,
+      backgroundImageUri: safeArtworkUri,
       published: false,
     };
     setCustomFrames((current) => [...current, newFrame]);
@@ -334,7 +354,9 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
         composedImageUri,
         downloadUrl,
         deliveryError,
+        printError,
         eventLabel,
+        autoPrintEnabled,
         isOperatorUnlocked,
         isDefaultOperatorPin: operatorPin === DEFAULT_OPERATOR_PIN,
         pinLockoutUntil,
@@ -345,16 +367,14 @@ export function GuestSessionProvider({ children }: { children: ReactNode }) {
         selectFrame,
         startSession,
         capturePhoto,
-        captureMockShot,
         requestRetake,
         setActiveShot,
         adjustShot,
         resetAdjustment,
         startDemoDelivery,
-        previewDemoFailures,
-        retryDemoPrint: () => setPrintStatus('ready'),
-        retryDemoUpload: () => setUploadStatus('ready'),
         setComposedImageUri,
+        setPrintReady,
+        setPrintFailed,
         setUploadPending,
         setUploadReady,
         setUploadFailed,

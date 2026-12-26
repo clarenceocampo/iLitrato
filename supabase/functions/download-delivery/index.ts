@@ -25,8 +25,8 @@ Deno.serve(async (req) => {
   }
 
   const url = new URL(req.url);
-  const token = url.searchParams.get('token') ?? '';
-  if (!/^[a-f0-9]{64}$/.test(token)) {
+  const token = url.searchParams.get('t') ?? url.searchParams.get('token') ?? '';
+  if (!/^[A-Za-z0-9_-]{22}$|^[a-f0-9]{64}$/.test(token)) {
     return textResponse('This photo link is invalid or has expired.', 404);
   }
 

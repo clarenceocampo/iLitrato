@@ -9,6 +9,7 @@ import { FlowHeader } from '@/components/flow-header';
 import { FramePreview } from '@/components/frame-preview';
 import { BoothFonts, Colors } from '@/constants/theme';
 import { uploadKeepsakeToSupabase } from '@/lib/delivery';
+import { printKeepsake } from '@/lib/print';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useGuestSession, type DemoStatus } from '@/state/guest-session';
 
@@ -33,10 +34,11 @@ export default function DeliveryScreen() {
     composedImageUri,
     downloadUrl,
     deliveryError,
+    autoPrintEnabled,
     startDemoDelivery,
-    previewDemoFailures,
-    retryDemoPrint,
     setComposedImageUri,
+    setPrintReady,
+    setPrintFailed,
     setUploadPending,
     setUploadReady,
     setUploadFailed,
@@ -67,6 +69,19 @@ export default function DeliveryScreen() {
     }
   };
 
+  const runPrint = async (imageUri: string) => {
+    try {
+      const result = await printKeepsake(imageUri, selectedTemplate.layout);
+      if (result.printed) {
+        setPrintReady();
+      } else {
+        setPrintFailed(result.reason ?? 'Printer not connected on this device.');
+      }
+    } catch (error) {
+      setPrintFailed(error instanceof Error ? error.message : 'Print failed. Please try again.');
+    }
+  };
+
   const confirmPreview = async () => {
     if (isComposing) return;
     setIsComposing(true);
@@ -93,9 +108,19 @@ export default function DeliveryScreen() {
     setStage('status');
 
     if (!capturedUri) {
+      setPrintFailed(captureErrorMessage ?? 'Could not export keepsake image.');
       setUploadFailed(captureErrorMessage ?? 'Could not export keepsake image. Please go back and try again.');
       return;
     }
+
+    if (autoPrintEnabled) {
+      if (Platform.OS === 'web') {
+        void runPrint(capturedUri);
+      } else {
+        setPrintReady();
+      }
+    }
+
     if (!isSupabaseConfigured) {
       setUploadFailed('Supabase keys are not configured in .env.local.');
       return;
@@ -123,7 +148,7 @@ export default function DeliveryScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={[styles.page, isWide && styles.widePage, isPortraitTablet && styles.portraitTabletPage]}>
           <FlowHeader
-            step={stage === 'preview' ? 'FINAL PREVIEW' : 'DEMO DELIVERY'}
+            step={stage === 'preview' ? 'FINAL PREVIEW' : 'DELIVERY STATUS'}
             title={stage === 'preview' ? 'Your keepsake' : 'Delivery status'}
             onBack={() => stage === 'status' ? setStage('preview') : router.back()}
           />
@@ -157,10 +182,14 @@ export default function DeliveryScreen() {
               <View style={[styles.deliveryChoices, isWide && styles.wideDeliveryChoices, isPortraitTablet && styles.portraitTabletDeliveryChoices]}>
                 <Text style={[styles.title, isPortraitTablet && styles.portraitTabletTitle]}>Love how it looks?</Text>
                 <Text style={[styles.description, isPortraitTablet && styles.portraitTabletDescription]}>
-                  The finished keepsake includes a physical print and a private 7-day digital download.
+                  {autoPrintEnabled
+                    ? 'The finished keepsake includes a physical print and a private 7-day digital download.'
+                    : 'Your finished keepsake will be ready for private 7-day digital download.'}
                 </Text>
 
-                <DeliveryOption icon="▣" title="Physical print" detail="Print status shown after confirmation" />
+                {autoPrintEnabled ? (
+                  <DeliveryOption icon="▣" title="Physical print" detail="Prints automatically when you confirm" />
+                ) : null}
                 <DeliveryOption icon="▦" title="Digital QR download" detail="Uploads finished keepsake and generates a 7-day QR link" />
 
                 <Pressable
@@ -178,21 +207,29 @@ export default function DeliveryScreen() {
             <View style={[styles.content, isWide && styles.wideContent]}>
               <View style={[styles.statusIntro, isWide && styles.wideStatusIntro, isPortraitTablet && styles.portraitTabletStatusIntro]}>
                 <Text style={[styles.title, isPortraitTablet && styles.portraitTabletTitle]}>Your keepsake is ready</Text>
-                <Text style={[styles.description, isPortraitTablet && styles.portraitTabletDescription]}>Print and digital delivery are shown separately.</Text>
+                <Text style={[styles.description, isPortraitTablet && styles.portraitTabletDescription]}>
+                  {autoPrintEnabled
+                    ? 'Your print is on the way, and you can scan the QR code to save a digital copy.'
+                    : 'Scan the QR code to save your digital copy.'}
+                </Text>
                 <View style={[styles.demoBadge, isPortraitTablet && styles.portraitTabletDemoBadge]}>
-                  <View style={styles.demoDot} />
-                  <Text style={styles.demoBadgeText}>SIMULATED · NO DEVICE OR SERVER CONNECTED</Text>
+                  <View style={[styles.demoDot, styles.liveStatusDot]} />
+                  <Text style={styles.demoBadgeText}>KEEPSAKE DELIVERY</Text>
                 </View>
-                <StatusCard
-                  icon="▣"
-                  title="Booth printer"
-                  status={printStatus}
-                  readyText="Sample print ready"
-                  failedText="Printer unavailable (demo)"
-                  description={printStatus === 'failed' ? 'The finished image stays in this demo session.' : 'This is a preview state, not a real print job.'}
-                  actionLabel="Retry sample print"
-                  onRetry={retryDemoPrint}
-                />
+                {autoPrintEnabled ? (
+                  <StatusCard
+                    icon="▣"
+                    title="Physical print"
+                    status={printStatus}
+                    readyText="Printing your keepsake"
+                    failedText="Printing paused"
+                    description={
+                      printStatus === 'failed'
+                        ? 'Your QR download still works. Please ask the booth attendant if your print does not come out.'
+                        : 'Please collect your keepsake from the booth printer.'
+                    }
+                  />
+                ) : null}
                 <StatusCard
                   icon="☁"
                   title="Digital delivery"
@@ -209,12 +246,6 @@ export default function DeliveryScreen() {
                   actionLabel="Retry upload"
                   onRetry={handleRetryUpload}
                 />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={previewDemoFailures}
-                  style={({ pressed }) => [styles.failurePreviewButton, isPortraitTablet && styles.portraitTabletFailureButton, pressed && styles.pressed]}>
-                  <Text style={styles.failurePreviewText}>Preview sample failure states</Text>
-                </Pressable>
               </View>
 
               <View style={[styles.qrPanel, isWide && styles.wideQrPanel, isPortraitTablet && styles.portraitTabletQrPanel]}>
@@ -283,8 +314,8 @@ function StatusCard({
   readyText: string;
   failedText: string;
   description: string;
-  actionLabel: string;
-  onRetry: () => void;
+  actionLabel?: string;
+  onRetry?: () => void;
 }) {
   return (
     <View style={styles.statusCard}>
@@ -299,7 +330,7 @@ function StatusCard({
         <View style={[styles.stateDot, status === 'ready' && styles.stateDotReady, status === 'failed' && styles.stateDotFailed]} />
       </View>
       <Text style={styles.statusDescription}>{description}</Text>
-      {status === 'failed' ? (
+      {status === 'failed' && onRetry && actionLabel ? (
         <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryButton}>
           <Text style={styles.retryButtonText}>{actionLabel}</Text>
         </Pressable>
@@ -317,12 +348,12 @@ const styles = StyleSheet.create({
   content: { flex: 1, gap: 20 },
   wideContent: { flexDirection: 'row', alignItems: 'stretch', gap: 30 },
   portraitTabletContent: { width: '100%', maxWidth: 900, alignSelf: 'center', gap: 18 },
-  previewStage: { minHeight: 450, borderRadius: 24, backgroundColor: Colors.light.backgroundElement, padding: 18, alignItems: 'center' },
+  previewStage: { minHeight: 450, borderRadius: 24, backgroundColor: Colors.light.backgroundElement, padding: 18, alignItems: 'center', overflow: 'hidden' },
   widePreviewStage: { flex: 1, minHeight: 580 },
   portraitTabletPreviewStage: { width: '100%', maxWidth: 820, minHeight: 390, alignSelf: 'center' },
   sampleBadge: { alignSelf: 'flex-start', color: '#75674F', backgroundColor: '#FFFFFF', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, fontFamily: BoothFonts.mono, fontSize: 9, letterSpacing: 0.5 },
   frameStage: { flex: 1, width: '100%', minHeight: 300, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
-  offscreenCapture: { position: 'absolute', left: -9999, top: 0, opacity: 1 },
+  offscreenCapture: { position: 'absolute', left: 0, top: 0, zIndex: -1, opacity: 0.01 },
   captureWrapper: { alignItems: 'center', justifyContent: 'center' },
   frameLabel: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 11, textAlign: 'center' },
   deliveryChoices: { gap: 13 },
@@ -353,6 +384,7 @@ const styles = StyleSheet.create({
   demoBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', borderRadius: 16, backgroundColor: '#F2EFE8', paddingHorizontal: 10, paddingVertical: 8 },
   portraitTabletDemoBadge: { alignSelf: 'center' },
   demoDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#8C4A00' },
+  liveStatusDot: { backgroundColor: '#1E5631' },
   demoBadgeText: { color: '#665640', fontFamily: BoothFonts.mono, fontSize: 8, letterSpacing: 0.3 },
   statusCard: { borderRadius: 16, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: '#FFFFFF', padding: 14, gap: 8 },
   statusCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -368,9 +400,6 @@ const styles = StyleSheet.create({
   statusDescription: { color: Colors.light.textSecondary, fontFamily: BoothFonts.body, fontSize: 10, lineHeight: 16, marginLeft: 46 },
   retryButton: { minHeight: 40, alignSelf: 'flex-start', justifyContent: 'center', borderRadius: 20, backgroundColor: Colors.light.primary, paddingHorizontal: 13, marginLeft: 46 },
   retryButtonText: { color: '#FFFFFF', fontFamily: BoothFonts.bodyMedium, fontSize: 10 },
-  failurePreviewButton: { minHeight: 40, alignSelf: 'flex-start', justifyContent: 'center', borderRadius: 20, borderWidth: 1, borderColor: Colors.light.border, paddingHorizontal: 14 },
-  portraitTabletFailureButton: { alignSelf: 'center' },
-  failurePreviewText: { color: Colors.light.textSecondary, fontFamily: BoothFonts.bodyMedium, fontSize: 10 },
   qrPanel: { minHeight: 390, borderRadius: 24, backgroundColor: Colors.light.backgroundElement, padding: 22, alignItems: 'center', justifyContent: 'center', gap: 12 },
   wideQrPanel: { flex: 0.9, minHeight: 500 },
   portraitTabletQrPanel: { width: '100%', maxWidth: 760, minHeight: 360, alignSelf: 'center' },
